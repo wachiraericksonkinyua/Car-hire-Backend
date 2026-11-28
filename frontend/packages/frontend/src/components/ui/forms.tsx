@@ -1,17 +1,18 @@
-import { useId, type InputHTMLAttributes, type SelectHTMLAttributes } from 'react'
+import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { formatInTimeZone } from 'date-fns-tz'
 import { toUtc } from '../../lib/format'
 import { t } from '../../i18n'
 
 type LabeledProps = { label: string; error?: string; hint?: string }
-type InputProps = InputHTMLAttributes<HTMLInputElement> & LabeledProps
+type InputProps = InputHTMLAttributes<HTMLInputElement> & LabeledProps & { icon?: ReactNode }
 
-export function Input({ label, error, hint, id, ...props }: InputProps) {
+export function Input({ label, error, hint, id, icon, ...props }: InputProps) {
   const generatedId = useId()
   const inputId = id ?? generatedId
   return (
     <label className="field" htmlFor={inputId}>
       <span className="field__label">{label}</span>
+      {icon ? <span className="control-icon" aria-hidden="true">{icon}</span> : null}
       <input aria-invalid={Boolean(error)} className="control" id={inputId} {...props} />
       {error && <span className="field__error">{error}</span>}
       {!error && hint && <span className="field__hint">{hint}</span>}
@@ -85,14 +86,16 @@ export function MoneyInput({ label, value, onChange, error, hint, id }: MoneyInp
 
 type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & LabeledProps & {
   options: { value: string; label: string }[]
+  icon?: ReactNode
 }
 
-export function Select({ label, options, error, hint, id, ...props }: SelectProps) {
+export function Select({ label, options, error, hint, id, icon, ...props }: SelectProps) {
   const generatedId = useId()
   const selectId = id ?? generatedId
   return (
     <label className="field" htmlFor={selectId}>
       <span className="field__label">{label}</span>
+      {icon ? <span className="control-icon" aria-hidden="true">{icon}</span> : null}
       <select aria-invalid={Boolean(error)} className="control" id={selectId} {...props}>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>

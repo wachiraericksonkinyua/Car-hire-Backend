@@ -12,6 +12,9 @@
   --primary-strong: #0e3d20;
   --accent: #d9a404;
   --cream: #faf3e2;
+  --gp-green: #0b4a1f;
+  --gp-yellow: #f7b500;
+  --gp-cream: #fff6e0;
   --hero-gradient: linear-gradient(112deg, #f8ecd2 0%, #fdf6e3 100%);
   --surface: #ffffff;
   --surface-muted: #f5f3f8;
@@ -55,6 +58,9 @@
   --color-info: var(--info);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  --color-gp-green: var(--gp-green);
+  --color-gp-yellow: var(--gp-yellow);
+  --color-gp-cream: var(--gp-cream);
   --font-sans: Inter, system-ui, sans-serif;
   --font-heading: 'Plus Jakarta Sans', system-ui, sans-serif;
   --radius-control: 8px;

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, CalendarDays, CarFront, CheckCircle2, DollarSign, MapPin, Star, Wallet } from 'lucide-react'
+import { ArrowRight, CalendarDays, CarFront, CheckCircle2, DollarSign, LifeBuoy, MapPin, ShieldCheck, Star, Wallet, Zap } from 'lucide-react'
 import { useVehicles } from '../../api/queries'
 import { publicVehiclePhotoUrl } from '../../api/public'
 import type { Vehicle } from '../../api/types'
@@ -103,15 +103,6 @@ function HowItWorks() {
   </section>
 }
 
-function StatsStrip({ vehicles, featuredCount }: { vehicles: number; featuredCount: number }) {
-  return <div className="home-stats" aria-label="Gari Poa facts">
-    <div className="home-stat is-primary"><span className="home-stat-value"><CarFront aria-hidden="true" size={22} />{vehicles}</span><span className="home-stat-label">{t('home.factCars')}</span></div>
-    <div className="home-stat"><span className="home-stat-value"><CheckCircle2 aria-hidden="true" size={22} />{featuredCount}</span><span className="home-stat-label">{t('home.factFeatured')}</span></div>
-    <div className="home-stat"><span className="home-stat-value"><Star aria-hidden="true" size={22} />4.8</span><span className="home-stat-label">{t('home.factRating')}</span></div>
-    <div className="home-stat"><span className="home-stat-value"><DollarSign aria-hidden="true" size={22} />{homeFacts[2]?.value}</span><span className="home-stat-label">{t('home.factYears')}</span></div>
-  </div>
-}
-
 function FactsBand() {
   const facts = homeFacts
   return <section className="home-section">
@@ -162,20 +153,24 @@ function HeroBookingForm({ categories }: { categories: string[] }) {
 
   return <form className="home-booking-card" noValidate onSubmit={submit}>
     <div className="home-booking-card__head">
-      <div><p className="home-booking-kicker">{t('home.bookYourCar')}</p><h2 className="home-booking-card__title">{t('home.chooseCar')}</h2><p className="home-booking-card__sub">{t('home.chooseCarSub')}</p></div>
-      <button className="home-booking-card__cta" type="submit">
-        {t('home.bookNow')}
-        <span aria-hidden="true" className="home-booking-card__arrow"><ArrowRight size={18} /></span>
-      </button>
+      <div>
+        <p className="home-booking-kicker">{t('home.bookYourCar')}</p>
+        <h2 className="home-booking-card__title">{t('home.chooseCar')}</h2>
+        <p className="home-booking-card__sub">{t('home.chooseCarSub')}</p>
+      </div>
     </div>
     <div className="home-booking-grid">
-      <Select error={errors.category} label={t('home.carType')} onChange={(event) => update('category', event.target.value)} options={[{ value: '', label: t('home.chooseCarType') }, ...categories.map((category) => ({ value: category, label: category }))]} value={values.category} />
-      <Input error={errors.pickup} label={t('home.placeRental')} onChange={(event) => update('pickup', event.target.value)} placeholder={t('home.placeRentalPlaceholder')} value={values.pickup} />
-      <Input error={errors.returnLocation} label={t('home.placeReturn')} onChange={(event) => update('returnLocation', event.target.value)} placeholder={t('home.placeReturnPlaceholder')} value={values.returnLocation} />
-      <Input error={errors.rentalAt} label={t('home.rentalDate')} onChange={(event) => update('rentalAt', event.target.value)} type="datetime-local" value={values.rentalAt} />
-      <Input error={errors.returnAt} label={t('home.returnDate')} onChange={(event) => update('returnAt', event.target.value)} type="datetime-local" value={values.returnAt} />
+      <Select error={errors.category} icon={<CarFront aria-hidden="true" size={18} />} label={t('home.carType')} onChange={(event) => update('category', event.target.value)} options={[{ value: '', label: t('home.chooseCarType') }, ...categories.map((category) => ({ value: category, label: category }))]} value={values.category} />
+      <Input error={errors.pickup} icon={<MapPin aria-hidden="true" size={18} />} label={t('home.placeRental')} onChange={(event) => update('pickup', event.target.value)} placeholder={t('home.placeRentalPlaceholder')} value={values.pickup} />
+      <Input error={errors.returnLocation} icon={<MapPin aria-hidden="true" size={18} />} label={t('home.placeReturn')} onChange={(event) => update('returnLocation', event.target.value)} placeholder={t('home.placeReturnPlaceholder')} value={values.returnLocation} />
+      <Input error={errors.rentalAt} icon={<CalendarDays aria-hidden="true" size={18} />} label={t('home.rentalDate')} onChange={(event) => update('rentalAt', event.target.value)} type="datetime-local" value={values.rentalAt} />
+      <Input error={errors.returnAt} icon={<CalendarDays aria-hidden="true" size={18} />} label={t('home.returnDate')} onChange={(event) => update('returnAt', event.target.value)} type="datetime-local" value={values.returnAt} />
     </div>
     {errors.category && <p className="home-form-error" role="alert">{errors.category}</p>}
+    <button className="home-booking-card__cta" type="submit">
+      {t('home.searchCars')}
+      <span aria-hidden="true" className="home-booking-card__arrow"><ArrowRight size={18} /></span>
+    </button>
   </form>
 }
 
@@ -209,21 +204,34 @@ export function HomePage() {
 
   return <div className="home-page">
     <section aria-labelledby="home-hero-title" className="home-hero">
-      <div className="home-hero__copy">
-        <h1 className="home-hero__title">{t('home.heroTitle')}</h1>
-        <p className="home-hero__support">{t('home.heroSupport')}</p>
-      </div>
-      <div className="home-hero__card">
-        <HeroBookingForm categories={categories} />
-        <div className="home-hero-stats">
-          <span className="home-stat-box"><span className="home-stat-box__value"><CarFront aria-hidden="true" size={22} />{vehicles.length}</span><span className="home-stat-box__label">{t('home.statCars')}</span></span>
-          <span className="home-stat-box"><span className="home-stat-box__value"><CheckCircle2 aria-hidden="true" size={22} />{featuredVehicles.length}</span><span className="home-stat-box__label">{t('home.statFeatured')}</span></span>
-          <span className="home-stat-box"><span className="home-stat-box__value"><Star aria-hidden="true" size={22} />4.8</span><span className="home-stat-box__label">{t('home.factRating')}</span></span>
+      <div className="home-hero__inner">
+        <div className="home-hero__copy">
+          <span className="home-hero__pill"><CarFront aria-hidden="true" size={16} /> {t('home.carHireKenya')}</span>
+          <h1 className="home-hero__title">Experience the road like <span className="home-hero__title-accent">never before</span></h1>
+          <p className="home-hero__support">{t('home.heroSupport')}</p>
+          <ul className="home-hero__trust">
+            <li><ShieldCheck aria-hidden="true" size={16} /> {t('home.trustSafeReliable')}</li>
+            <li><Zap aria-hidden="true" size={16} /> {t('home.trustInstant')}</li>
+            <li><LifeBuoy aria-hidden="true" size={16} /> {t('home.trustSupport')}</li>
+          </ul>
+        </div>
+        <div className="home-hero__card">
+          <HeroBookingForm categories={categories} />
+          <p className="home-hero__availability">{vehicles.length} available vehicles · 4.8 platform rating</p>
         </div>
       </div>
     </section>
 
-    <StatsStrip vehicles={vehicles.length} featuredCount={featuredVehicles.length} />
+    <section className="home-trust" aria-label="Why choose Gari Poa">
+      <div className="home-trust__bar">
+        <ul className="home-trust__list">
+          <li className="home-trust__item"><CarFront aria-hidden="true" size={22} /><div className="home-trust__text"><strong>{t('home.trustWide')}</strong><span>{t('home.trustWideSub')}</span></div></li>
+          <li className="home-trust__item"><ShieldCheck aria-hidden="true" size={22} /><div className="home-trust__text"><strong>{t('home.trustSecure')}</strong><span>{t('home.trustSecureSub')}</span></div></li>
+          <li className="home-trust__item"><CalendarDays aria-hidden="true" size={22} /><div className="home-trust__text"><strong>{t('home.trustEasy')}</strong><span>{t('home.trustEasySub')}</span></div></li>
+          <li className="home-trust__item"><LifeBuoy aria-hidden="true" size={22} /><div className="home-trust__text"><strong>{t('home.trustSupport')}</strong><span>{t('home.trustSupportSub')}</span></div></li>
+        </ul>
+      </div>
+    </section>
 
     <FeatureColumns />
     <HowItWorks />

@@ -45,7 +45,7 @@ describe('home page booking form', () => {
   it('rejects rental times in the past', async () => {
     renderHome([vehicle])
     fillBooking({ rentalAt: '2020-01-02T10:30', returnAt: '2020-01-05T10:30' })
-    fireEvent.click(screen.getByRole('button', { name: 'Book now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Search cars' }))
     expect(await screen.findByText('Rental time cannot be in the past.')).toBeInTheDocument()
     expect(screen.getByLabelText('Current location')).toHaveTextContent('/')
   })
@@ -53,14 +53,14 @@ describe('home page booking form', () => {
   it('rejects a return that is not after the rental time', async () => {
     renderHome([vehicle])
     fillBooking({ rentalAt: '2027-01-05T10:30', returnAt: '2027-01-02T10:30' })
-    fireEvent.click(screen.getByRole('button', { name: 'Book now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Search cars' }))
     expect(await screen.findByText('Return must be after the rental time.')).toBeInTheDocument()
   })
 
   it('navigates with API category, EAT-converted times, and locations', async () => {
     renderHome([vehicle])
     fillBooking({ rentalAt: '2027-01-02T10:30', returnAt: '2027-01-05T10:30' })
-    fireEvent.click(screen.getByRole('button', { name: 'Book now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Search cars' }))
     const location = screen.getByLabelText('Current location').textContent ?? ''
     const query = new URLSearchParams(location.slice(location.indexOf('?') + 1))
     expect(location).toContain('/vehicles?')
