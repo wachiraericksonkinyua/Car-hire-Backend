@@ -5,6 +5,7 @@ import { ArrowRight, CalendarDays, CarFront, CheckCircle2, DollarSign, LifeBuoy,
 import { useVehicles } from '../../api/queries'
 import { publicVehiclePhotoUrl } from '../../api/public'
 import type { Vehicle } from '../../api/types'
+import { VehicleCard as SharedVehicleCard } from '../../components/VehicleCard'
 import { EmptyState, ErrorState, Input, Select, Skeleton } from '../../components/ui'
 import { formatKes, toUtc } from '../../lib'
 import { t } from '../../i18n'
@@ -42,29 +43,21 @@ const features: Feature[] = [
 ]
 
 function VehicleCard({ vehicle }: { vehicle: Vehicle }) {
-  const photos = vehicle.photos?.slice(0, 3) ?? []
   return (
-    <article className="home-card group" data-testid={`vehicle-card-${vehicle.id}`}>
-      <div className={`home-card-media photo-grid ${photos.length === 0 ? 'photo-grid--empty' : photos.length === 1 ? 'photo-grid--single' : photos.length === 2 ? 'photo-grid--double' : ''}`}>
-        {photos.length > 0
-          ? photos.map((photo, index) => <img alt={`${vehicle.make} ${vehicle.model} photo ${index + 1}`} className="home-card-photo" key={photo.id} src={publicVehiclePhotoUrl(vehicle.id, photo.id)} />)
-          : <div className="home-card-photo is-placeholder" />}
-        <div className="home-card-badges">
-          <span className={`badge badge--${vehicle.status}`}><span />{vehicle.status}</span>
-        </div>
-      </div>
-      <div className="home-card-body">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="m-0 text-[11px] font-bold uppercase tracking-[0.08em] text-[#6f687a]">{vehicle.category ?? 'Vehicle'}</p>
-            <h3 className="m-0 mt-1 font-heading text-base font-bold leading-snug">{vehicle.make} {vehicle.model}</h3>
-          </div>
-          <strong className="home-card-price font-heading text-2xl font-bold leading-none text-[#1d1630]">{formatKes(vehicle.ratePerDay)}</strong>
-        </div>
-        <p className="m-0 mt-3 text-[13px] text-[#6f687a]">{vehicle.year} · {vehicle.registration} · {vehicle.seats} {t('home.seats')}</p>
-        <div className="home-card-actions"><Link className="home-card-view button button--primary" to={`/vehicles/${vehicle.id}`}>{t('styleguide.view')}<ArrowRight aria-hidden="true" size={16} /></Link></div>
-      </div>
-    </article>
+    <SharedVehicleCard
+      category={vehicle.category ?? 'Vehicle'}
+      detailsLabel={t('styleguide.view')}
+      href={`/vehicles/${vehicle.id}`}
+      name={`${vehicle.make} ${vehicle.model}`}
+      photoUrl={(photo) => publicVehiclePhotoUrl(vehicle.id, photo.id)}
+      photos={vehicle.photos}
+      price={formatKes(vehicle.ratePerDay)}
+      subtitle={`${vehicle.year} · ${vehicle.registration}`}
+      metadata={`${vehicle.seats} ${t('home.seats')}`}
+      status={vehicle.status}
+      variant="home"
+      vehicleId={vehicle.id}
+    />
   )
 }
 

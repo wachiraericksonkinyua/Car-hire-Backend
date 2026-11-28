@@ -77,16 +77,32 @@ describe('home page booking form', () => {
     expect(screen.getByText('Toyota Prado TX')).toBeInTheDocument()
   })
 
-  it('shows up to three vehicle photos using the configured API URL', () => {
+  it('shows one lazy-loaded cover photo using the configured API URL', () => {
     renderHome([{ ...vehicle, photos: [
       { id: 'photo-1', url: 'http://localhost:8000/api/v1/public/vehicles/car-01/photos/photo-1' },
       { id: 'photo-2', url: '/two.jpg' },
       { id: 'photo-3', url: '/three.jpg' },
       { id: 'photo-4', url: '/four.jpg' },
     ] }])
-    expect(screen.getAllByRole('img', { name: /Toyota Prado TX photo/ })).toHaveLength(3)
-    expect(screen.getByRole('img', { name: 'Toyota Prado TX photo 1' }).getAttribute('src'))
+    expect(screen.getAllByRole('img', { name: 'Toyota Prado TX cover image' })).toHaveLength(1)
+    expect(screen.getByRole('img', { name: 'Toyota Prado TX cover image' }).getAttribute('loading')).toBe('lazy')
+    expect(screen.getByRole('img', { name: 'Toyota Prado TX cover image' }).getAttribute('src'))
       .toBe('/api/v1/public/vehicles/car-01/photos/photo-1')
+  })
+
+  it('shows a neutral car placeholder when there are no cover images', () => {
+    renderHome([vehicle])
+    expect(screen.getByRole('img', { name: 'Toyota Prado TX image unavailable' })).toBeInTheDocument()
+  })
+
+  it('shows a neutral car placeholder when the cover image fails to load', () => {
+    const photoVehicle: Vehicle = {
+      ...vehicle,
+      photos: [{ id: 'broken-photo', url: '/broken.jpg' }],
+    }
+    renderHome([photoVehicle])
+    fireEvent.error(screen.getByRole('img', { name: 'Toyota Prado TX cover image' }))
+    expect(screen.getByRole('img', { name: 'Toyota Prado TX image unavailable' })).toBeInTheDocument()
   })
 
   it('shows an empty state instead of a broken featured grid when the API has no vehicles', () => {

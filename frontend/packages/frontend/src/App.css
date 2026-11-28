@@ -930,6 +930,24 @@
 .home-cars > header h2 { max-width: 470px; margin: 0; color: var(--ink); font: 800 30px/1.15 'Plus Jakarta Sans', system-ui, sans-serif; }
 .home-cars > header a { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .home-vehicle-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.vehicle-card { min-width: 0; display: grid; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: #fff; overflow: hidden; transition: box-shadow 160ms ease; }
+.vehicle-card:hover { box-shadow: 0 9px 26px #0b0f1a0b; }
+.vehicle-card__media { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: #f0f2f0; border-radius: 11px 11px 0 0; }
+.vehicle-card__image { display: block; width: 100%; height: 100%; object-fit: cover; }
+.vehicle-card__placeholder { display: grid; width: 100%; height: 100%; place-items: center; color: #777f79; background: #eef0ee; }
+.vehicle-card__status { position: absolute; top: 10px; left: 10px; }
+.vehicle-card__body { display: grid; gap: 12px; padding: 14px; }
+.vehicle-card__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.vehicle-card__identity { min-width: 0; }
+.vehicle-card__category { margin: 0; color: var(--ink-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.vehicle-card__title { margin: 3px 0 2px; color: var(--ink); font: 700 16px/1.25 'Plus Jakarta Sans', system-ui, sans-serif; }
+.vehicle-card__subtitle { margin: 0; color: var(--ink-muted); font-size: 12.5px; }
+.vehicle-card__price { display: inline-flex; align-items: baseline; gap: 3px; color: #0B4A1F; font: 800 20px/1 'Plus Jakarta Sans', system-ui, sans-serif; white-space: nowrap; }
+.vehicle-card__price span { font-size: 11px; }
+.vehicle-card__metadata { display: flex; align-items: center; gap: 14px; color: var(--ink-muted); font-size: 13px; }
+.vehicle-card__action { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; margin-top: 2px; border-radius: 8px; color: #fff; background: #0B4A1F; font-size: 13px; font-weight: 700; text-decoration: none; }
+.vehicle-card__action:hover { background: #083b19; }
+.vehicle-card__action:focus-visible, .detail-gallery__nav:focus-visible, .detail-thumb:focus-visible { outline: 3px solid #F7B500; outline-offset: 2px; }
 .home-card { display: grid; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; transition: box-shadow 160ms ease; }
 .home-card:hover { box-shadow: 0 9px 26px #0b0f1a0b; }
 .home-card-media { position: relative; aspect-ratio: 16 / 9; background: var(--surface-muted); }
@@ -1010,15 +1028,23 @@
 .detail-right { position: sticky; top: 110px; align-self: start; display: grid; gap: 14px; }
 @media (max-width: 900px) { .detail-right { position: static; } }
 .back-link { display: inline-block; margin-bottom: 12px; color: var(--primary); font: 600 13px/1 'Plus Jakarta Sans', system-ui, sans-serif; }
-.detail-gallery { display: grid; gap: 10px; }
-.detail-gallery__main { width: 100%; max-height: 440px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); }
-.detail-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.detail-gallery { display: grid; gap: 10px; min-width: 0; outline: none; }
+.detail-gallery__stage { position: relative; width: 100%; max-height: 440px; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: #f0f2f0; }
+.detail-gallery__main, .detail-gallery__empty { display: grid; width: 100%; height: 100%; object-fit: contain; background: #f0f2f0; }
+.detail-gallery__empty { place-items: center; }
+.detail-gallery__label { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); overflow: hidden; padding: 5px 9px; border-radius: 999px; color: #0B4A1F; background: #fff; font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.detail-gallery__nav { position: absolute; top: 50%; display: grid; width: 44px; height: 44px; place-items: center; padding: 0; transform: translateY(-50%); border: 1px solid #e2e7e2; border-radius: 50%; color: #0B4A1F; background: #fff; cursor: pointer; box-shadow: 0 2px 8px #0002; transition: background 140ms ease, transform 140ms ease; }
+.detail-gallery__nav:hover { transform: translateY(-50%) scale(1.05); background: #f2f7f2; }
+.detail-gallery__nav--previous { left: 12px; }
+.detail-gallery__nav--next { right: 12px; }
+.detail-gallery__counter { position: absolute; right: 12px; bottom: 12px; padding: 5px 9px; border-radius: 999px; color: #fff; background: #17231dcc; font-size: 12px; font-weight: 700; }
+.detail-gallery__thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; scroll-behavior: smooth; }
 .detail-thumb {
-  height: 60px; border: 2px solid transparent; border-radius: 8px; overflow: hidden; cursor: pointer;
+  flex: 0 0 112px; height: 70px; border: 2px solid transparent; border-radius: 8px; overflow: hidden; cursor: pointer;
   background: var(--surface); padding: 0; display: block;
 }
 .detail-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.detail-thumb.is-active { border-color: var(--primary); }
+.detail-thumb.is-active { border-color: #0B4A1F; }
 .detail-gallery__count { color: var(--ink-muted); font-size: 11px; margin-top: 4px; }
 .detail-summary { padding: 18px 22px 22px; }
 .detail-title { margin: 10px 0 4px; color: var(--ink); font: 800 30px/1.15 'Plus Jakarta Sans', system-ui, sans-serif; }
@@ -1069,7 +1095,7 @@
 @media (max-width: 1200px) {
   .checkout-layout { grid-template-columns: 1fr; }
   .detail-layout { grid-template-columns: 1fr; }
-  .detail-gallery__main { aspect-ratio: 16 / 8; }
+  .detail-gallery__stage { aspect-ratio: 16 / 8; }
 }
 @media (max-width: 1024px) {
   .home-hero__inner { grid-template-columns: minmax(0, 1fr); }
@@ -1098,8 +1124,7 @@
   .cat-card__body { padding: 10px 12px; }
   .cat-card__dots { bottom: 6px; gap: 4px; }
   .cat-card__dots button { min-height: 8px; }
-  .detail-gallery__thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .detail-gallery__main { aspect-ratio: 4 / 3; }
+  .detail-gallery__stage { aspect-ratio: 4 / 3; }
   .detail-features { grid-template-columns: 1fr; }
   .home-booking-grid .field { font-size: 12px; }
 }

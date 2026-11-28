@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatInTimeZone } from 'date-fns-tz'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, ArrowUpDown, CalendarDays, Check, Clock3, Eye, Mail, MapPin, Map, Phone, Building2, MessageSquare } from 'lucide-react'
+import { ArrowRight, ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Eye, Mail, MapPin, Map, Phone, Building2, MessageSquare } from 'lucide-react'
 import {
   calculatePublicQuote,
   createPublicBooking,
@@ -13,7 +13,9 @@ import {
   publicVehiclePhotoUrl,
   startPublicStk,
   type PublicExtra,
+  type PublicVehicle,
 } from '../api/public'
+import { VehicleCard as SharedVehicleCard } from '../components/VehicleCard'
 import { Button, EmptyState, ErrorState, Skeleton } from '../components/ui'
 import { formatEat, formatKes, normalisePhone, toUtc } from '../lib'
 
@@ -43,42 +45,22 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`cat-status cat-status--${statusClass(status)}`}><span className="cat-status__dot" />{formatStatus(status)}</span>
 }
 
-function VehicleCard({ vehicle, from, to }: { vehicle: { id: string; brand: string; model: string; year: number; category: string; seats: number; transmission: string; daily_rate_kes: number; status: string; plate_number: string; photos?: { id: string; url: string }[] }, from: string, to: string }) {
-  const photos = vehicle.photos?.slice(0, 3) ?? []
-  return (
-    <article className="cat-card" data-testid={`vehicle-card-${vehicle.id}`}>
-      <a className="cat-card__link" href={`/vehicles/${vehicle.id}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`}>
-        <figure className={`cat-card__media photo-grid ${photos.length === 0 ? 'photo-grid--empty' : photos.length === 1 ? 'photo-grid--single' : photos.length === 2 ? 'photo-grid--double' : ''}`}>
-          {photos.length > 0
-            ? photos.map((photo, index) => <img alt={`${vehicle.brand} ${vehicle.model} photo ${index + 1}`} className="cat-card__photo" key={photo.id} src={publicVehiclePhotoUrl(vehicle.id, photo.id)} />)
-            : <div className="cat-card__placeholder"><span><PlaceholderIcon /></span></div>}
-          <figcaption className="sr-only">{vehicle.brand} {vehicle.model} photos</figcaption>
-        </figure>
-        <div className="cat-card__body">
-          <div className="cat-card__head">
-            <div>
-              <p className="cat-card__cat">{vehicle.category || 'Vehicle'}</p>
-              <h3 className="cat-card__title">{vehicle.brand} {vehicle.model}</h3>
-              <p className="cat-card__sub">{vehicle.year} · {vehicle.plate_number}</p>
-            </div>
-            <StatusPill status={vehicle.status} />
-          </div>
-          <div className="cat-card__meta">
-            <span><MapPin aria-hidden="true" size={15} /> {vehicle.seats} seats · {vehicle.transmission}</span>
-            <strong className="cat-price">{formatKes(vehicle.daily_rate_kes)}/day</strong>
-          </div>
-          <div className="cat-card__action"><span>Details →</span></div>
-        </div>
-      </a>
-    </article>
-  )
-}
-
-function PlaceholderIcon() {
-  return <CarIconPreview />
-}
-function CarIconPreview() {
-  return <span aria-hidden="true" style={{ fontSize: 40 }}>🚗</span>
+function VehicleCard({ vehicle, from, to }: { vehicle: PublicVehicle; from: string; to: string }) {
+  return <SharedVehicleCard
+    category={vehicle.category || 'Vehicle'}
+    detailsLabel="View details"
+    href={`/vehicles/${vehicle.id}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`}
+    metadata={`${vehicle.seats} seats · ${vehicle.transmission}`}
+    name={`${vehicle.brand} ${vehicle.model}`}
+    photoUrl={(photo) => publicVehiclePhotoUrl(vehicle.id, photo.id)}
+    photos={vehicle.photos}
+    price={formatKes(vehicle.daily_rate_kes)}
+    priceSuffix="/day"
+    status={vehicle.status}
+    subtitle={`${vehicle.year} · ${vehicle.plate_number}`}
+    variant="catalogue"
+    vehicleId={vehicle.id}
+  />
 }
 
 export function VehiclesPage() {
@@ -140,18 +122,90 @@ export function VehiclesPage() {
   )
 }
 
-function PhotoCarousel({ vehicleId, photos }: { vehicleId: string; photos: { id: string; url: string }[] }) {
+export function VehiclePhotoGallery({ vehicleId, vehicleName, photos }: { vehicleId: string; vehicleName: string; photos: { id: string; url: string; caption: string | null }[] }) {
   const [hero, setHero] = useState(0)
+  const [imageFailed, setImageFailed] = useState(false)
+  const thumbnailStripRef = useRef<HTMLDivElement>(null)
+  const touchStartX = useRef<number | null>(null)
+  const currentPhoto = photos[hero]
+  const nextPhoto = photos[(hero + 1) % photos.length]
+
+  useEffect(() => {
+    setImageFailed(false)
+    if (nextPhoto) {
+      const preloadedImage = new Image()
+      preloadedImage.src = publicVehiclePhotoUrl(vehicleId, nextPhoto.id)
+    }
+    const activeThumbnail = thumbnailStripRef.current?.querySelector<HTMLButtonElement>('.is-active')
+    activeThumbnail?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+  }, [hero, nextPhoto, vehicleId])
+
+  function showPrevious() {
+    setHero((current) => (current - 1 + photos.length) % photos.length)
+  }
+
+  function showNext() {
+    setHero((current) => (current + 1) % photos.length)
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (photos.length < 2) return
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      showPrevious()
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      showNext()
+    }
+  }
+
+  function handleTouchStart(event: TouchEvent<HTMLDivElement>) {
+    touchStartX.current = event.changedTouches[0]?.clientX ?? null
+  }
+
+  function handleTouchEnd(event: TouchEvent<HTMLDivElement>) {
+    const endX = event.changedTouches[0]?.clientX
+    if (touchStartX.current === null || endX === undefined || photos.length < 2) return
+    const difference = endX - touchStartX.current
+    if (Math.abs(difference) > 40) {
+      if (difference < 0) showNext()
+      else showPrevious()
+    }
+    touchStartX.current = null
+  }
+
   return (
-    <div className="detail-gallery" role="group" aria-label="Vehicle photos">
-      <img alt="Vehicle" className="detail-gallery__main" src={photos[hero] ? publicVehiclePhotoUrl(vehicleId, photos[hero].id) : undefined} />
-      <div className="detail-gallery__thumbs">
+    <div aria-label="Vehicle photos" className="detail-gallery" onKeyDown={handleKeyDown} onTouchEnd={handleTouchEnd} onTouchStart={handleTouchStart} role="group" tabIndex={0}>
+      <div className="detail-gallery__stage">
+        {currentPhoto && !imageFailed
+          ? <img
+              alt={`${vehicleName} image ${hero + 1} of ${photos.length}`}
+              className="detail-gallery__main"
+              onError={() => setImageFailed(true)}
+              src={publicVehiclePhotoUrl(vehicleId, currentPhoto.id)}
+            />
+          : <div aria-label="Vehicle image unavailable" className="detail-gallery__empty" role="img" />}
+        {currentPhoto?.caption && <span className="detail-gallery__label">{currentPhoto.caption}</span>}
+        {photos.length > 1 && <>
+          <button aria-label="Previous image" className="detail-gallery__nav detail-gallery__nav--previous" onClick={showPrevious} type="button"><ChevronLeft aria-hidden="true" size={24} /></button>
+          <button aria-label="Next image" className="detail-gallery__nav detail-gallery__nav--next" onClick={showNext} type="button"><ChevronRight aria-hidden="true" size={24} /></button>
+        </>}
+        <span className="detail-gallery__counter">{hero + 1} / {photos.length}</span>
+      </div>
+      <div className="detail-gallery__thumbs" ref={thumbnailStripRef}>
         {photos.map((photo, index) => (
-          <button className={`detail-thumb ${index === hero ? 'is-active' : ''}`} key={photo.id} onClick={() => setHero(index)} type="button">
-            <img alt={`Photo ${index + 1}`} src={publicVehiclePhotoUrl(vehicleId, photo.id)} />
+          <button
+            aria-label={`Show image ${index + 1}`}
+            aria-pressed={index === hero}
+            className={`detail-thumb ${index === hero ? 'is-active' : ''}`}
+            key={photo.id}
+            onClick={() => setHero(index)}
+            title={photo.caption || `Image ${index + 1}`}
+            type="button"
+          >
+            <img alt="" src={publicVehiclePhotoUrl(vehicleId, photo.id)} />
           </button>
         ))}
-        {photos.length === 1 && <span className="detail-gallery__count">1 photo</span>}
       </div>
     </div>
   )
@@ -186,7 +240,7 @@ export function VehicleDetailsPage() {
       <Link className="back-link" to={`/vehicles?from=${encodeURIComponent(pickup)}&to=${encodeURIComponent(returnAt)}`}>← Back to fleet</Link>
       <div className="detail-layout">
         <div className="detail-left">
-          {photos.length > 0 && <PhotoCarousel photos={photos} vehicleId={car.id} />}
+          {photos.length > 0 && <VehiclePhotoGallery photos={photos} vehicleId={car.id} vehicleName={`${car.brand} ${car.model}`} />}
           <div className="detail-summary">
             <p className="eyebrow">{car.category}</p>
             <h1 className="detail-title">{car.brand} {car.model}</h1>
