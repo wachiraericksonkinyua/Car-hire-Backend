@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { AtSign, Camera, CarFront, HelpCircle, Mail, MapPin, Menu, Phone, Smartphone, X } from 'lucide-react'
+import { AtSign, Camera, HelpCircle, Mail, MapPin, Menu, Phone, Smartphone, X } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { t } from '../../i18n'
 import { APP_PROMO } from '../../features/home/homeConfig'
+import logoUrl from '../../assets/logo.png'
 
 const publicLinks = [
   { to: '/', label: 'nav.home', end: true },
@@ -24,8 +25,7 @@ export function PublicLayout() {
       <header className="public-header">
         <div className="public-header__inner">
           <Link aria-label={t('admin.brand')} className="brand" to="/">
-            <span className="brand__mark"><CarFront aria-hidden="true" size={22} /></span>
-            <span className="brand__name">AutoHire <b>KE</b></span>
+            <span className="brand__mark"><img alt="AutoHire KE" src={logoUrl} /></span>
           </Link>
           <nav aria-label={t('nav.primary')} className={menuOpen ? 'public-nav is-open' : 'public-nav'}>
             {publicLinks.map(({ to, label, end }) => (
@@ -50,8 +50,7 @@ export function PublicLayout() {
         <div className={APP_PROMO ? 'public-footer__main' : 'public-footer__main public-footer__main--no-app'}>
           <section className="footer-about">
             <Link aria-label={t('admin.brand')} className="brand brand--footer" to="/">
-              <span className="brand__mark"><CarFront aria-hidden="true" size={22} /></span>
-              <span className="brand__name">AutoHire <b>KE</b></span>
+              <span className="brand__mark"><img alt="AutoHire KE" src={logoUrl} /></span>
             </Link>
             <p>{t('footer.tagline')}</p>
             <div className="footer-social" aria-label={t('footer.social')}>
