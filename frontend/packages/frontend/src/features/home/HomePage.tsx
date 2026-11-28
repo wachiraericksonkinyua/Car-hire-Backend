@@ -96,8 +96,8 @@ function HowItWorks() {
   </section>
 }
 
-function FactsBand() {
-  const facts = homeFacts
+function FactsBand({ carsCount }: { carsCount: number }) {
+  const facts = homeFacts.map((fact) => (fact.key === 'cars' ? { ...fact, value: `${carsCount}` } : fact))
   return <section className="home-section">
     <div className="home-facts">
       <h2 className="home-facts-title">{t('home.factsTitle')}</h2>
@@ -237,7 +237,7 @@ export function HomePage() {
       {!vehiclesQuery.isLoading && !vehiclesQuery.isError && featuredVehicles.length > 0 && <div className="home-vehicle-grid">{featuredVehicles.map((vehicle) => <VehicleCard key={vehicle.id} vehicle={vehicle} />)}</div>}
     </section>
 
-    <FactsBand />
+    <FactsBand carsCount={vehicles.length} />
     <CitySearch />
   </div>
 }
