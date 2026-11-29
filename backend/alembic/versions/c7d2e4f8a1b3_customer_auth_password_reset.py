@@ -7,7 +7,6 @@ Revises: a6c3e9f1d4b8
 from typing import Sequence, Union
 
 from alembic import op
-import sqlalchemy as sa
 
 revision: str = "c7d2e4f8a1b3"
 down_revision: Union[str, Sequence[str], None] = "a6c3e9f1d4b8"
@@ -16,45 +15,43 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'customer'")
-    op.create_table(
-        "password_reset_tokens",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("token_hash", sa.String(length=128), nullable=False),
-        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("token_hash"),
+    with op.get_context().autocommit_block():
+        op.execute(
+            "ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'customer'"
+        )
+
+    op.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.password_reset_tokens (
+            id uuid PRIMARY KEY,
+            user_id uuid NOT NULL
+                REFERENCES public.users(id) ON DELETE CASCADE,
+            token_hash varchar(128) NOT NULL UNIQUE,
+            expires_at timestamptz NOT NULL,
+            used_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT now()
+        )
+        """
     )
-    op.create_index(
-        "ix_password_reset_tokens_user_id",
-        "password_reset_tokens",
-        ["user_id"],
-        unique=False,
+    op.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_password_reset_tokens_user_id
+        ON public.password_reset_tokens (user_id)
+        """
     )
-    op.create_index(
-        "ix_password_reset_tokens_token_hash",
-        "password_reset_tokens",
-        ["token_hash"],
-        unique=False,
+    op.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ix_password_reset_tokens_token_hash
+        ON public.password_reset_tokens (token_hash)
+        """
     )
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_password_reset_tokens_token_hash",
-        table_name="password_reset_tokens",
+    op.execute(
+        "DROP INDEX IF EXISTS public.ix_password_reset_tokens_token_hash"
     )
-    op.drop_index(
-        "ix_password_reset_tokens_user_id",
-        table_name="password_reset_tokens",
+    op.execute(
+        "DROP INDEX IF EXISTS public.ix_password_reset_tokens_user_id"
     )
-    op.drop_table("password_reset_tokens")
+    op.execute("DROP TABLE IF EXISTS public.password_reset_tokens")

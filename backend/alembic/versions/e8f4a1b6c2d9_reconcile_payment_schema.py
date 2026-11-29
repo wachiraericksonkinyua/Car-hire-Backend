@@ -8,7 +8,6 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 revision: str = "e8f4a1b6c2d9"
 down_revision: Union[str, Sequence[str], None] = "c7d2e4f8a1b3"
@@ -16,87 +15,94 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-def _column_names() -> set[str]:
-    inspector = sa.inspect(op.get_bind())
-    return {column["name"] for column in inspector.get_columns("payments")}
-
-
 def upgrade() -> None:
-    bind = op.get_bind()
-    existing = _column_names()
-
-    missing_columns = {
-        "amount_due_kes": sa.Column("amount_due_kes", sa.Integer(), nullable=True),
-        "amount_mismatch": sa.Column(
-            "amount_mismatch",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
-        "refund_required": sa.Column(
-            "refund_required",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
-        "mpesa_receipt": sa.Column("mpesa_receipt", sa.String(length=50), nullable=True),
-        "merchant_request_id": sa.Column(
-            "merchant_request_id", sa.String(length=100), nullable=True
-        ),
-        "result_code": sa.Column("result_code", sa.Integer(), nullable=True),
-        "result_desc": sa.Column("result_desc", sa.String(length=255), nullable=True),
-        "raw_callback": sa.Column(
-            "raw_callback", postgresql.JSONB(astext_type=sa.Text()), nullable=True
-        ),
-        "updated_at": sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-    }
-
-    for name, column in missing_columns.items():
-        if name not in existing:
-            op.add_column("payments", column)
-
-    if "amount_due_kes" not in existing:
-        op.execute(
-            "UPDATE payments SET amount_due_kes = amount_kes "
-            "WHERE amount_due_kes IS NULL"
-        )
-        op.alter_column(
-            "payments",
-            "amount_due_kes",
-            existing_type=sa.Integer(),
-            nullable=False,
-        )
-
-    enum_exists = bind.scalar(
-        sa.text("SELECT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_status')")
+    op.execute(
+        """
+        ALTER TABLE public.payments
+            ADD COLUMN IF NOT EXISTS amount_due_kes integer,
+            ADD COLUMN IF NOT EXISTS amount_mismatch boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS refund_required boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS mpesa_receipt varchar(50),
+            ADD COLUMN IF NOT EXISTS merchant_request_id varchar(100),
+            ADD COLUMN IF NOT EXISTS result_code integer,
+            ADD COLUMN IF NOT EXISTS result_desc varchar(255),
+            ADD COLUMN IF NOT EXISTS raw_callback jsonb,
+            ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()
+        """
     )
-    if not enum_exists:
-        op.execute(
-            "CREATE TYPE payment_status AS ENUM "
-            "('Pending', 'Paid', 'Completed', 'Failed', 'Cancelled', 'Timeout', 'Mismatched')"
-        )
-    else:
-        for value in (
-            "Pending",
-            "Paid",
-            "Completed",
-            "Failed",
-            "Cancelled",
-            "Timeout",
-            "Mismatched",
-        ):
+    op.execute(
+        """
+        UPDATE public.payments
+        SET amount_due_kes = amount_kes
+        WHERE amount_due_kes IS NULL
+        """
+    )
+    op.execute(
+        """
+        UPDATE public.payments
+        SET amount_mismatch = false
+        WHERE amount_mismatch IS NULL
+        """
+    )
+    op.execute(
+        """
+        UPDATE public.payments
+        SET refund_required = false
+        WHERE refund_required IS NULL
+        """
+    )
+    op.execute(
+        """
+        UPDATE public.payments
+        SET updated_at = now()
+        WHERE updated_at IS NULL
+        """
+    )
+    op.execute(
+        """
+        ALTER TABLE public.payments
+            ALTER COLUMN amount_due_kes SET NOT NULL,
+            ALTER COLUMN amount_mismatch SET DEFAULT false,
+            ALTER COLUMN amount_mismatch SET NOT NULL,
+            ALTER COLUMN refund_required SET DEFAULT false,
+            ALTER COLUMN refund_required SET NOT NULL,
+            ALTER COLUMN updated_at SET DEFAULT now(),
+            ALTER COLUMN updated_at SET NOT NULL
+        """
+    )
+
+    enum_exists = op.get_bind().scalar(
+        sa.text("SELECT to_regtype('public.payment_status') IS NOT NULL")
+    )
+    with op.get_context().autocommit_block():
+        if not enum_exists:
             op.execute(
-                f"ALTER TYPE payment_status ADD VALUE IF NOT EXISTS '{value}'"
+                """
+                CREATE TYPE public.payment_status AS ENUM
+                    ('Pending', 'Paid', 'Completed', 'Failed',
+                     'Cancelled', 'Timeout', 'Mismatched')
+                """
             )
+        else:
+            for value in (
+                "Pending",
+                "Paid",
+                "Completed",
+                "Failed",
+                "Cancelled",
+                "Timeout",
+                "Mismatched",
+            ):
+                op.execute(
+                    f"ALTER TYPE public.payment_status "
+                    f"ADD VALUE IF NOT EXISTS '{value}'"
+                )
 
     op.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS ix_payments_mpesa_receipt "
-        "ON payments (mpesa_receipt)"
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ix_payments_mpesa_receipt
+        ON public.payments (mpesa_receipt)
+        """
     )
 
 
