@@ -22,6 +22,25 @@ from app.utils.time import as_utc, utc_now
 
 logger = logging.getLogger("autohire.payments")
 _last_reconcile_db_error: str | None = None
+_stk_query_retry_state: dict[UUID, tuple[int, datetime]] = {}
+_STK_QUERY_RETRY_BASE_SECONDS = 60
+_STK_QUERY_RETRY_MAX_SECONDS = 900
+
+
+def _defer_stk_query(payment: Payment) -> int:
+    now = utc_now()
+    attempts, _ = _stk_query_retry_state.get(payment.id, (0, now))
+    attempts = min(attempts + 1, 5)
+    delay = min(
+        _STK_QUERY_RETRY_BASE_SECONDS * (2 ** (attempts - 1)),
+        _STK_QUERY_RETRY_MAX_SECONDS,
+    )
+    _stk_query_retry_state[payment.id] = (
+        attempts,
+        now + timedelta(seconds=delay),
+    )
+    payment.updated_at = now
+    return delay
 
 
 class PaymentError(Exception):
@@ -489,38 +508,80 @@ def payment_status_message(
 
 async def reconcile_stale_pending_payments(db: AsyncSession) -> int:
     """Query pending STK requests after 60 seconds without a callback."""
-    cutoff = utc_now() - timedelta(seconds=60)
-    payments = (
-        await db.scalars(
-            select(Payment)
-            .where(
-                Payment.status == PaymentStatus.PENDING,
-                Payment.updated_at <= cutoff,
-            )
-            .order_by(Payment.updated_at)
-            .limit(25)
-            .with_for_update(skip_locked=True)
+    now = utc_now()
+    cutoff = now - timedelta(seconds=60)
+    deferred_ids = [
+        payment_id
+        for payment_id, (_, retry_at) in _stk_query_retry_state.items()
+        if retry_at > now
+    ]
+    for payment_id, (_, retry_at) in list(_stk_query_retry_state.items()):
+        if retry_at < now - timedelta(hours=1):
+            _stk_query_retry_state.pop(payment_id, None)
+
+    statement = (
+        select(Payment)
+        .where(
+            Payment.status == PaymentStatus.PENDING,
+            Payment.updated_at <= cutoff,
         )
-    ).all()
+        .order_by(Payment.updated_at)
+        .limit(25)
+        .with_for_update(skip_locked=True)
+    )
+    if deferred_ids:
+        statement = statement.where(Payment.id.not_in(deferred_ids))
+    payments = (await db.scalars(statement)).all()
     reconciled = 0
 
     for payment in payments:
         try:
             response = await _query_stk_status(payment.checkout_request_id)
-        except (httpx.HTTPError, MpesaRequestError, ValueError):
-            logger.exception(
-                "M-Pesa STK query failed",
-                extra={"payment_id": str(payment.id)},
+        except httpx.HTTPStatusError as exc:
+            delay = _defer_stk_query(payment)
+            logger.warning(
+                "M-Pesa status query returned HTTP %s; payment remains PENDING; "
+                "retrying in %s seconds (payment_id=%s)",
+                exc.response.status_code,
+                delay,
+                payment.id,
             )
-            payment.updated_at = utc_now()
+            continue
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            delay = _defer_stk_query(payment)
+            logger.warning(
+                "M-Pesa status query had a transient %s; payment remains PENDING; "
+                "retrying in %s seconds (payment_id=%s)",
+                type(exc).__name__,
+                delay,
+                payment.id,
+            )
+            continue
+        except (httpx.HTTPError, MpesaRequestError, ValueError) as exc:
+            delay = _defer_stk_query(payment)
+            logger.warning(
+                "M-Pesa status query could not be completed (%s); payment remains "
+                "PENDING; retrying in %s seconds (payment_id=%s)",
+                type(exc).__name__,
+                delay,
+                payment.id,
+            )
             continue
 
         try:
             result_code = int(response["ResultCode"])
-        except (KeyError, TypeError, ValueError):
-            payment.updated_at = utc_now()
+        except (KeyError, TypeError, ValueError) as exc:
+            delay = _defer_stk_query(payment)
+            logger.warning(
+                "M-Pesa status query returned an invalid result (%s); payment "
+                "remains PENDING; retrying in %s seconds (payment_id=%s)",
+                type(exc).__name__,
+                delay,
+                payment.id,
+            )
             continue
 
+        _stk_query_retry_state.pop(payment.id, None)
         before = snapshot(payment, _PAYMENT_AUDIT_FIELDS)
         payment.result_code = result_code
         payment.result_desc = response.get("ResultDesc")

@@ -1,6 +1,8 @@
+import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 from app.core.security import create_access_token
@@ -508,6 +510,35 @@ async def test_stale_payment_reconciliation_maps_query_result(
     assert payment.status == PaymentStatus.TIMEOUT
     assert payment.result_code == 1037
     assert payment.result_desc == "The transaction timed out"
+
+
+@pytest.mark.asyncio
+async def test_stale_payment_query_timeout_keeps_payment_pending(
+    db_session, api_client, monkeypatch, caplog
+):
+    await _seed(db_session)
+    payment = await _add_pending_payment(db_session, checkout_id="ws_CO_STALE")
+    payment.updated_at = datetime.now(timezone.utc) - timedelta(seconds=90)
+    await db_session.commit()
+
+    async def failing_query(checkout_request_id):
+        raise httpx.ReadTimeout("Safaricom gateway timed out")
+
+    monkeypatch.setattr(payment_service, "_query_stk_status", failing_query)
+    with caplog.at_level(logging.WARNING, logger="autohire.payments"):
+        reconciled = await payment_service.reconcile_stale_pending_payments(db_session)
+
+    assert reconciled == 0
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatus.PENDING
+    assert payment.result_code is None
+    assert payment.result_desc is None
+    assert payment_service._stk_query_retry_state[payment.id][0] >= 1
+    payment_service._stk_query_retry_state.pop(payment.id, None)
+
+    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].exc_info is None
 
 
 @pytest.mark.asyncio
