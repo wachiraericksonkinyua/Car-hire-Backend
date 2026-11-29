@@ -63,6 +63,13 @@ uvicorn app.main:app --reload --port 8000
 - Health: `GET http://localhost:8000/health`
 - OpenAPI: `http://localhost:8000/docs`
 
+## Render deployment
+
+Set the Render service's **Start Command** to `bash backend/start.sh` when the
+service root is the repository root, or `bash start.sh` when its root directory
+is `backend`. The script applies all pending Alembic migrations before starting
+Uvicorn and exits without serving traffic if migration fails.
+
 ## Migrations
 
 ```bash
