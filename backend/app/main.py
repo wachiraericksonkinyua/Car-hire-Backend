@@ -3,16 +3,22 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.core.database import engine
 from app.core.errors import register_exception_handlers
 from app.core.middleware import RequestIDMiddleware
 from app.jobs.scheduler import shutdown_scheduler, start_scheduler
+from app.models.payment import Payment, PaymentStatus
 from app.routers.audit import router as audit_router
 from app.routers.auth import router as auth_router
 from app.routers.bookings import router as bookings_router
@@ -31,6 +37,46 @@ from app.routers.vehicles import router as vehicles_router
 logger = logging.getLogger("autohire.api")
 
 
+def _warn_if_schema_behind(connection: Connection) -> None:
+    inspector = inspect(connection)
+    if not inspector.has_table(Payment.__tablename__):
+        logger.warning("Database schema is missing the payments table")
+    else:
+        actual_columns = {
+            column["name"] for column in inspector.get_columns(Payment.__tablename__)
+        }
+        missing_columns = set(Payment.__table__.columns.keys()) - actual_columns
+        actual_statuses = set(
+            connection.execute(
+                text(
+                    "SELECT e.enumlabel FROM pg_enum e "
+                    "JOIN pg_type t ON t.oid = e.enumtypid "
+                    "WHERE t.typname = 'payment_status'"
+                )
+            ).scalars()
+        )
+        missing_statuses = {status.value for status in PaymentStatus} - actual_statuses
+        if missing_columns or missing_statuses:
+            logger.warning(
+                "Payment database schema is behind application code "
+                "(missing columns=%s, missing payment statuses=%s)",
+                sorted(missing_columns),
+                sorted(missing_statuses),
+            )
+
+    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    script_directory = ScriptDirectory.from_config(alembic_config)
+    expected_heads = set(script_directory.get_heads())
+    applied_heads = set(MigrationContext.configure(connection).get_current_heads())
+    if applied_heads != expected_heads:
+        logger.warning(
+            "Database migration schema does not match application code "
+            "(database=%s, expected=%s). Run `python -m alembic upgrade head`.",
+            sorted(applied_heads) or ["none"],
+            sorted(expected_heads),
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Open the first pooled connection during startup so the first browser
@@ -38,7 +84,8 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
-    except Exception:
+            await connection.run_sync(_warn_if_schema_behind)
+    except SQLAlchemyError:
         logger.warning("Database warm-up failed", exc_info=False)
 
     scheduler = start_scheduler()

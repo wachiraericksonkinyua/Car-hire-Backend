@@ -9,6 +9,7 @@ from uuid import UUID
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import SessionLocal
@@ -20,6 +21,7 @@ from app.services.availability_service import has_booking_conflict
 from app.utils.time import as_utc, utc_now
 
 logger = logging.getLogger("autohire.payments")
+_last_reconcile_db_error: str | None = None
 
 
 class PaymentError(Exception):
@@ -550,6 +552,22 @@ async def reconcile_stale_pending_payments(db: AsyncSession) -> int:
 
 
 async def reconcile_stale_pending_payments_job() -> int:
-    async with SessionLocal() as db:
-        async with db.begin():
-            return await reconcile_stale_pending_payments(db)
+    global _last_reconcile_db_error
+    try:
+        async with SessionLocal() as db:
+            async with db.begin():
+                reconciled = await reconcile_stale_pending_payments(db)
+    except SQLAlchemyError as exc:
+        error_key = f"{type(exc).__name__}: {exc}"
+        if error_key != _last_reconcile_db_error:
+            logger.error(
+                "Payment reconciliation stopped by a database error: %s",
+                error_key,
+            )
+            _last_reconcile_db_error = error_key
+        return 0
+
+    if _last_reconcile_db_error is not None:
+        logger.info("Payment reconciliation database error has cleared")
+        _last_reconcile_db_error = None
+    return reconciled
