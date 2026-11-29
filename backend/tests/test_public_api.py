@@ -134,10 +134,12 @@ async def test_public_stk_and_payment_polling(
         json={"reference": reference, "phone_number": "0712345678"},
     )
     assert stk.status_code == 200
+    payment_id = stk.json()["data"]["payment_id"]
+    assert payment_id
     assert stk.json()["data"]["checkout_request_id"] == "ws_CO_PUBLIC"
 
     payment = await api_client.get(
-        "/api/v1/public/payments/ws_CO_PUBLIC",
+        f"/api/v1/public/payments/{payment_id}/status",
         params={"reference": reference, "phone": "0712345678"},
     )
     assert payment.status_code == 200

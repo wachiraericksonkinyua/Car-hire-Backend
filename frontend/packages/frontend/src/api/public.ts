@@ -85,6 +85,25 @@ export interface PublicBookingStatus extends PublicBooking {
   payment_status: string | null
   mpesa_receipt: string | null
   refund_required: boolean | null
+  trip_status: string | null
+  driver_name: string | null
+  driver_phone: string | null
+}
+
+export interface PublicPaymentStatus {
+  payment_id: string
+  checkout_request_id: string
+  status: string
+  message: string
+  result_code: number | null
+  result_desc: string | null
+  booking_status: string
+  amount_due_kes: number
+  amount_paid_kes: number
+  amount_mismatch: boolean
+  refund_required: boolean
+  mpesa_receipt: string | null
+  phone_masked: string | null
 }
 
 export type PublicExtra =
@@ -144,24 +163,14 @@ export function lookupPublicBooking(reference: string, phone: string) {
 }
 
 export function startPublicStk(reference: string, phoneNumber: string) {
-  return apiClient.post<{ checkout_request_id: string; status: string }>('/public/payments/stk-push', {
+  return apiClient.post<{ payment_id: string; checkout_request_id: string; status: string }>('/public/payments/stk-push', {
     reference,
     phone_number: phoneNumber,
   })
 }
 
-export function pollPublicPayment(checkoutRequestId: string, reference: string, phone: string) {
-  return apiClient.get<{
-    checkout_request_id: string
-    status: string
-    booking_status: string
-    amount_due_kes: number
-    amount_paid_kes: number
-    amount_mismatch: boolean
-    refund_required: boolean
-    mpesa_receipt: string | null
-    phone_masked: string | null
-  }>(
-    `/public/payments/${encodeURIComponent(checkoutRequestId)}${queryString({ reference, phone })}`,
+export function pollPublicPayment(paymentId: string, reference: string, phone: string) {
+  return apiClient.get<PublicPaymentStatus>(
+    `/public/payments/${encodeURIComponent(paymentId)}/status${queryString({ reference, phone })}`,
   )
 }

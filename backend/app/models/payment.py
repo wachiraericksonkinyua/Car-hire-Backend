@@ -22,8 +22,11 @@ from app.core.database import Base
 
 class PaymentStatus(StrEnum):
     PENDING = "Pending"
+    PAID = "Paid"
     COMPLETED = "Completed"
     FAILED = "Failed"
+    CANCELLED = "Cancelled"
+    TIMEOUT = "Timeout"
     MISMATCHED = "Mismatched"
 
 
@@ -61,6 +64,11 @@ class Payment(Base):
     checkout_request_id: Mapped[str] = mapped_column(
         String(100), unique=True, index=True, nullable=False
     )
+    merchant_request_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+    result_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    result_desc: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     status: Mapped[PaymentStatus] = mapped_column(
         Enum(
@@ -77,4 +85,10 @@ class Payment(Base):
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )

@@ -242,16 +242,15 @@ async def test_successful_webhook_fulfils_booking(
     )
 
     assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "Completed"
-    assert data["mpesa_receipt"] == "QK123ABC"
+    assert response.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
 
     status_response = await api_client.get(
         "/api/v1/payments/ws_CO_TEST_123"
     )
     assert status_response.status_code == 200
     status_data = status_response.json()["data"]
-    assert status_data["status"] == "Completed"
+    assert status_data["status"] == "Paid"
+    assert status_data["mpesa_receipt"] == "QK123ABC"
     assert status_data["amount_due_kes"] == 60000
     assert status_data["phone_masked"] == "2547 XXX 678"
     assert status_data["refund_required"] is False
@@ -298,7 +297,13 @@ async def test_callback_is_idempotent(db_session, api_client, fake_stk_push):
 
     assert first.status_code == 200
     assert second.status_code == 200
-    assert second.json()["data"]["status"] == "Completed"
+    assert first.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+    assert second.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+
+    status_response = await api_client.get(
+        "/api/v1/payments/ws_CO_TEST_123"
+    )
+    assert status_response.json()["data"]["status"] == "Paid"
 
     booking = await db_session.get(Booking, BOOKING_ID)
     await db_session.refresh(booking)
@@ -326,7 +331,10 @@ async def test_amount_mismatch_does_not_confirm(
     )
 
     assert response.status_code == 200
-    data = response.json()["data"]
+    status_response = await api_client.get(
+        "/api/v1/payments/ws_CO_TEST_123"
+    )
+    data = status_response.json()["data"]
     assert data["status"] == "Mismatched"
     assert data["amount_mismatch"] is True
 
@@ -336,7 +344,7 @@ async def test_amount_mismatch_does_not_confirm(
 
 
 @pytest.mark.asyncio
-async def test_duplicate_receipt_is_rejected(
+async def test_duplicate_receipt_callback_is_acknowledged(
     db_session, api_client, fake_stk_push
 ):
     await _seed(db_session)
@@ -354,7 +362,13 @@ async def test_duplicate_receipt_is_rejected(
         json=_callback_payload(checkout_id="ws_CO_TEST_456"),
     )
 
-    assert duplicate.status_code == 409
+    assert duplicate.status_code == 200
+    assert duplicate.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+    status_response = await api_client.get(
+        "/api/v1/payments/ws_CO_TEST_456"
+    )
+    assert status_response.json()["data"]["status"] == "Pending"
+    assert status_response.json()["data"]["mpesa_receipt"] is None
 
 
 @pytest.mark.asyncio
@@ -377,7 +391,11 @@ async def test_late_payment_confirms_when_vehicle_is_free(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["status"] == "Completed"
+    assert response.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+    payment = await db_session.scalar(
+        select(Payment).where(Payment.checkout_request_id == "ws_CO_LATE")
+    )
+    assert payment.status == PaymentStatus.PAID
     await db_session.refresh(booking)
     assert booking.status == BookingStatus.CONFIRMED
 
@@ -420,9 +438,12 @@ async def test_late_payment_flags_refund_when_vehicle_taken(
     )
 
     assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "Completed"
-    assert data["refund_required"] is True
+    assert response.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+    payment = await db_session.scalar(
+        select(Payment).where(Payment.checkout_request_id == "ws_CO_LATE")
+    )
+    assert payment.status == PaymentStatus.PAID
+    assert payment.refund_required is True
     await db_session.refresh(booking)
     assert booking.status == BookingStatus.EXPIRED
 
@@ -441,7 +462,60 @@ async def test_failed_callback_marks_payment_failed(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["status"] == "Failed"
+    assert response.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}
+    status_response = await api_client.get(
+        "/api/v1/payments/ws_CO_TEST_123"
+    )
+    assert status_response.json()["data"]["status"] == "Cancelled"
     booking = await db_session.get(Booking, BOOKING_ID)
     await db_session.refresh(booking)
     assert booking.status == BookingStatus.RESERVED
+
+
+@pytest.mark.parametrize(
+    ("result_code", "expected"),
+    [
+        (0, PaymentStatus.PAID),
+        (1032, PaymentStatus.CANCELLED),
+        (1037, PaymentStatus.TIMEOUT),
+        (2001, PaymentStatus.FAILED),
+        (1, PaymentStatus.FAILED),
+        (9999, PaymentStatus.FAILED),
+    ],
+)
+def test_daraja_result_code_mapping(result_code, expected):
+    assert payment_service.payment_status_from_result_code(result_code) == expected
+
+
+@pytest.mark.asyncio
+async def test_stale_payment_reconciliation_maps_query_result(
+    db_session, api_client, monkeypatch
+):
+    await _seed(db_session)
+    payment = await _add_pending_payment(db_session, checkout_id="ws_CO_STALE")
+    payment.updated_at = datetime.now(timezone.utc) - timedelta(seconds=90)
+    await db_session.commit()
+
+    async def fake_query(checkout_request_id):
+        assert checkout_request_id == "ws_CO_STALE"
+        return {"ResultCode": 1037, "ResultDesc": "The transaction timed out"}
+
+    monkeypatch.setattr(payment_service, "_query_stk_status", fake_query)
+    reconciled = await payment_service.reconcile_stale_pending_payments(db_session)
+
+    assert reconciled == 1
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatus.TIMEOUT
+    assert payment.result_code == 1037
+    assert payment.result_desc == "The transaction timed out"
+
+
+@pytest.mark.asyncio
+async def test_malformed_callback_is_acknowledged(db_session, api_client):
+    response = await api_client.post(
+        "/api/v1/payments/mpesa/callback",
+        json={"unexpected": "payload"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"ResultCode": 0, "ResultDesc": "Accepted"}

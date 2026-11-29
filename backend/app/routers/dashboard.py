@@ -164,7 +164,9 @@ async def dashboard(
     if has_permission(role, Permission.DASHBOARD_REVENUE):
         monthly_revenue = await db.scalar(
             select(func.coalesce(func.sum(Payment.amount_kes), 0)).where(
-                Payment.status == PaymentStatus.COMPLETED,
+                Payment.status.in_(
+                    {PaymentStatus.PAID, PaymentStatus.COMPLETED}
+                ),
                 Payment.created_at >= month_start,
                 Payment.created_at < month_end,
             )

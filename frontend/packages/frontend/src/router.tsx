@@ -32,6 +32,12 @@ export function createWebRouter() {
   const ContactPage = lazy(() => import('./pages/public').then((module) => ({ default: module.ContactPage })))
   const CheckoutPage = lazy(() => import('./pages/public').then((module) => ({ default: module.CheckoutPage })))
   const BookingPage = lazy(() => import('./pages/public').then((module) => ({ default: module.BookingPage })))
+  const CustomerLoginPage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.CustomerLoginPage })))
+  const CustomerRegisterPage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.CustomerRegisterPage })))
+  const ForgotPasswordPage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.ForgotPasswordPage })))
+  const ResetPasswordPage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.ResetPasswordPage })))
+  const CustomerProfilePage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.CustomerProfilePage })))
+  const CustomerBookingsPage = lazy(() => import('./features/auth/CustomerAuthPages').then((module) => ({ default: module.CustomerBookingsPage })))
 
   const publicRoutes = [
     {
@@ -44,6 +50,12 @@ export function createWebRouter() {
         { path: '/contact', element: page(ContactPage) },
         { path: '/checkout', element: page(CheckoutPage) },
         { path: '/booking/:ref', element: page(BookingPage) },
+        { path: '/login', element: page(CustomerLoginPage) },
+        { path: '/register', element: page(CustomerRegisterPage) },
+        { path: '/forgot-password', element: page(ForgotPasswordPage) },
+        { path: '/reset-password/:token', element: page(ResetPasswordPage) },
+        { path: '/profile', element: page(CustomerProfilePage) },
+        { path: '/my-bookings', element: page(CustomerBookingsPage) },
       ],
     },
   ]

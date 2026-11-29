@@ -60,6 +60,7 @@ from app.services.payment_service import (
     HoldExpiredError,
     MpesaRequestError,
     initiate_stk_push,
+    payment_status_message,
 )
 from app.services.pricing_service import (
     InvalidRentalPeriodError,
@@ -489,6 +490,15 @@ async def public_booking_status(
         .order_by(Payment.created_at.desc())
         .limit(1)
     )
+    driver_name = None
+    driver_phone = None
+    if booking.driver_id is not None:
+        driver = await db.get(DriverProfile, booking.driver_id)
+        if driver is not None:
+            driver_user = await db.get(User, driver.user_id)
+            if driver_user is not None:
+                driver_name = driver_user.full_name
+                driver_phone = driver_user.phone
     return {
         "data": PublicBookingStatus(
             reference=booking.reference,
@@ -502,6 +512,9 @@ async def public_booking_status(
             payment_status=payment.status.value if payment else None,
             mpesa_receipt=payment.mpesa_receipt if payment else None,
             refund_required=payment.refund_required if payment else None,
+            trip_status=booking.trip_status.value if booking.trip_status else None,
+            driver_name=driver_name,
+            driver_phone=driver_phone,
         )
     }
 
@@ -533,6 +546,7 @@ async def public_stk_push(
 
     return {
         "data": {
+            "payment_id": payment.id,
             "checkout_request_id": payment.checkout_request_id,
             "status": payment.status.value,
         }
@@ -563,8 +577,57 @@ async def public_payment_status(
         )
     return {
         "data": PublicPaymentStatus(
+            payment_id=payment.id,
             checkout_request_id=payment.checkout_request_id,
             status=payment.status.value,
+            message=payment_status_message(
+                payment.status, payment.result_code, payment.result_desc
+            ),
+            result_code=payment.result_code,
+            result_desc=payment.result_desc,
+            booking_status=booking.status.value,
+            amount_due_kes=payment.amount_due_kes,
+            amount_paid_kes=payment.amount_kes,
+            amount_mismatch=payment.amount_mismatch,
+            refund_required=payment.refund_required,
+            mpesa_receipt=payment.mpesa_receipt,
+            phone_masked=mask_phone(payment.phone),
+        )
+    }
+
+
+@router.get(
+    "/payments/{payment_id}/status",
+    response_model=SuccessEnvelope[PublicPaymentStatus],
+)
+async def public_payment_status_by_id(
+    payment_id: UUID,
+    reference: str = Query(...),
+    phone: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
+    booking = await _find_customer_booking(db, reference, phone)
+    payment = await db.scalar(
+        select(Payment).where(
+            Payment.id == payment_id,
+            Payment.booking_id == booking.id,
+        )
+    )
+    if payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Payment not found",
+        )
+    return {
+        "data": PublicPaymentStatus(
+            payment_id=payment.id,
+            checkout_request_id=payment.checkout_request_id,
+            status=payment.status.value,
+            message=payment_status_message(
+                payment.status, payment.result_code, payment.result_desc
+            ),
+            result_code=payment.result_code,
+            result_desc=payment.result_desc,
             booking_status=booking.status.value,
             amount_due_kes=payment.amount_due_kes,
             amount_paid_kes=payment.amount_kes,

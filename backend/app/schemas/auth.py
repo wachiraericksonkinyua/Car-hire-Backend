@@ -6,9 +6,26 @@ from pydantic import BaseModel, ConfigDict, EmailStr
 
 
 class LoginRequest(BaseModel):
-    """Body of the login request. Email is validated for correct format."""
+    """Customer/staff login accepts an email or a Kenyan phone number."""
 
+    email: str | None = None
+    identifier: str | None = None
+    password: str
+
+
+class RegisterRequest(BaseModel):
+    full_name: str
+    phone: str
     email: EmailStr
+    password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
     password: str
 
 
@@ -27,6 +44,7 @@ class UserResponse(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    phone: str | None = None
     avatar_url: str | None = None
 
 

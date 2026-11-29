@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { AtSign, Camera, HelpCircle, Mail, MapPin, Menu, Phone, Smartphone, X } from 'lucide-react'
+import { AtSign, Camera, ChevronDown, LogOut, Mail, MapPin, Menu, Phone, Smartphone, User, X } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { t } from '../../i18n'
 import { APP_PROMO } from '../../features/home/homeConfig'
 import logoUrl from '../../assets/logo.png'
+import skylineTileUrl from '../../assets/nairobi-skyline-tile.svg'
+import { useAuth } from '../../hooks/AuthContext'
 
 const publicLinks = [
   { to: '/', label: 'nav.home', end: true },
@@ -14,6 +16,8 @@ const publicLinks = [
 
 export function PublicLayout() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const { user, logout } = useAuth()
 
   useEffect(() => {
     if (!menuOpen) return undefined
@@ -33,11 +37,41 @@ export function PublicLayout() {
                 {t(label)}
               </NavLink>
             ))}
+            <div className="public-nav-auth">
+              {user ? (
+                <>
+                  <Link onClick={() => setMenuOpen(false)} to="/my-bookings">My bookings</Link>
+                  <Link onClick={() => setMenuOpen(false)} to="/profile">Profile</Link>
+                  <button onClick={() => { setMenuOpen(false); void logout() }} type="button">Log out</button>
+                </>
+              ) : (
+                <>
+                  <Link onClick={() => setMenuOpen(false)} to="/login">Log in</Link>
+                  <Link onClick={() => setMenuOpen(false)} to="/register">Sign up</Link>
+                </>
+              )}
+            </div>
           </nav>
-          <a className="header-help" href={`tel:${t('footer.phoneValue').replace(/\D/g, '')}`}>
-            <span className="header-help__icon"><Phone aria-hidden="true" size={17} /></span>
-            <span><small>{t('nav.help')}</small><strong>{t('footer.phoneValue')}</strong></span>
-          </a>
+          {user ? (
+            <div className="customer-account">
+              <button aria-expanded={accountOpen} className="customer-account__trigger" onClick={() => setAccountOpen(!accountOpen)} type="button">
+                <span className="customer-account__avatar">{user.name.charAt(0).toUpperCase()}</span>
+                <ChevronDown aria-hidden="true" size={14} />
+              </button>
+              {accountOpen && (
+                <div className="customer-account__menu">
+                  <Link onClick={() => setAccountOpen(false)} to="/my-bookings"><User aria-hidden="true" size={16} /> My bookings</Link>
+                  <Link onClick={() => setAccountOpen(false)} to="/profile"><User aria-hidden="true" size={16} /> Profile</Link>
+                  <button onClick={() => { setAccountOpen(false); void logout() }} type="button"><LogOut aria-hidden="true" size={16} /> Log out</button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="customer-auth-links">
+              <Link to="/login">Log in</Link>
+              <Link className="customer-auth-links__signup" to="/register">Sign up</Link>
+            </div>
+          )}
           <button aria-expanded={menuOpen} aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')} className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} type="button">
             {menuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
@@ -45,6 +79,10 @@ export function PublicLayout() {
       </header>
 
       <main className="public-main"><Outlet /></main>
+      <a aria-label="Call us" className="floating-call" href="tel:+254700123456" title="Call us">
+        <Phone aria-hidden="true" size={22} />
+        <span className="floating-call__tooltip">Call us</span>
+      </a>
 
       <footer className="public-footer">
         <div className={APP_PROMO ? 'public-footer__main' : 'public-footer__main public-footer__main--no-app'}>
@@ -81,7 +119,12 @@ export function PublicLayout() {
             <a className="app-badge" href="#download"><Smartphone size={17} /><span><small>{t('footer.getItOn')}</small><b>{t('footer.googlePlay')}</b></span></a>
           </section>}
         </div>
-        <div className="public-footer__bottom"><span>© {new Date().getFullYear()} {t('footer.copyright')}</span><span className="footer-icon"><HelpCircle aria-hidden="true" size={13} /></span></div>
+        <div
+          aria-hidden="true"
+          className="public-footer__skyline"
+          style={{ backgroundImage: `url(${skylineTileUrl})` }}
+        />
+        <div className="public-footer__bottom"><span>© 2026 Gari Poa. All rights reserved.</span></div>
       </footer>
     </div>
   )

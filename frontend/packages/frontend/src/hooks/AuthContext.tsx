@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react'
-import { getCurrentUser, login as loginRequest, logout as logoutRequest } from '../api/auth'
+import { forgotPassword as forgotPasswordRequest, getCurrentUser, login as loginRequest, logout as logoutRequest, registerCustomer as registerRequest, resetPassword as resetPasswordRequest } from '../api/auth'
 import type { User, UserRole } from '../api/types'
 
 type AuthContextValue = {
@@ -7,6 +7,9 @@ type AuthContextValue = {
   role: UserRole | null
   isLoading: boolean
   login: (email: string, password: string) => Promise<User>
+  register: (input: { fullName: string; phone: string; email: string; password: string }) => Promise<User>
+  forgotPassword: (email: string) => Promise<{ message: string }>
+  resetPassword: (token: string, password: string) => Promise<{ message: string }>
   logout: () => Promise<void>
   updateUser: (user: User) => void
 }
@@ -54,6 +57,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
     return signedInUser
   }
 
+  async function register(input: { fullName: string; phone: string; email: string; password: string }) {
+    const signedInUser = await registerRequest(input)
+    authGeneration.current += 1
+    setUser(signedInUser)
+    setIsLoading(false)
+    return signedInUser
+  }
+
+  async function forgotPassword(email: string) {
+    return forgotPasswordRequest(email)
+  }
+
+  async function resetPassword(token: string, password: string) {
+    return resetPasswordRequest(token, password)
+  }
+
   async function logout() {
     authGeneration.current += 1
     try {
@@ -69,7 +88,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, role: user?.role ?? null, isLoading, login, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, role: user?.role ?? null, isLoading, login, register, forgotPassword, resetPassword, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   )

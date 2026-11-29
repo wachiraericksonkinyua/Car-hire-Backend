@@ -97,7 +97,7 @@ const en: Record<string, string> = {
   'footer.social': 'Follow us',
   'footer.copyright': 'Gari Poa. All rights reserved.',
   'footer.location': 'Mombasa Road, Nairobi, Kenya',
-  'footer.emailValue': 'hello@autohire.ke',
+  'footer.emailValue': 'hello@garipoa.co.ke',
   'footer.phoneValue': '+254 700 123 456',
   'styleguide.title': 'Component styleguide',
   'styleguide.light': 'Light',

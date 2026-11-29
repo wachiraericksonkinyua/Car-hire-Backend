@@ -156,11 +156,18 @@ class PublicBookingStatus(PublicBookingResponse):
     payment_status: str | None
     mpesa_receipt: str | None
     refund_required: bool | None
+    trip_status: str | None
+    driver_name: str | None
+    driver_phone: str | None
 
 
 class PublicPaymentStatus(BaseModel):
+    payment_id: UUID
     checkout_request_id: str
     status: str
+    message: str
+    result_code: int | None
+    result_desc: str | None
     booking_status: str
     amount_due_kes: int
     amount_paid_kes: int

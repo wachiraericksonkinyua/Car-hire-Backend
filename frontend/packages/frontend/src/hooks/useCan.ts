@@ -41,6 +41,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   ],
   driver: ['handover:manage', 'mechanics:read', 'trips:read-own'],
   mechanic: ['vehicles:read', 'incidents:manage', 'maintenance:read'],
+  customer: [],
 }
 
 export function roleHasPermission(role: UserRole | null, permission: Permission): boolean {

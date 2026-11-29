@@ -1,4 +1,4 @@
-export type UserRole = 'owner' | 'manager' | 'agent' | 'driver' | 'mechanic'
+export type UserRole = 'owner' | 'manager' | 'agent' | 'driver' | 'mechanic' | 'customer'
 export type VehicleStatus = 'available' | 'booked' | 'maintenance' | 'inactive'
 export type BookingStatus =
   | 'reserved'

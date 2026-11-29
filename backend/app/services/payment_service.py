@@ -1,19 +1,25 @@
 """M-Pesa payment logic: STK Push initiation and callback fulfilment."""
 
 import base64
+import logging
 from datetime import datetime
+from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import SessionLocal
 from app.core.config import get_settings
 from app.models.booking import Booking, BookingStatus
 from app.models.payment import Payment, PaymentStatus
 from app.services.audit_service import record_audit, snapshot
 from app.services.availability_service import has_booking_conflict
 from app.utils.time import as_utc, utc_now
+
+logger = logging.getLogger("autohire.payments")
 
 
 class PaymentError(Exception):
@@ -64,6 +70,17 @@ def _require_mpesa_config() -> None:
     if missing:
         raise MpesaRequestError(
             "Missing M-Pesa settings: " + ", ".join(missing)
+        )
+    callback = urlsplit(settings.MPESA_CALLBACK_URL)
+    if (
+        callback.scheme != "https"
+        or not callback.hostname
+        or callback.hostname.lower() == "localhost"
+        or callback.hostname.lower().endswith(".localhost")
+        or callback.hostname in {"127.0.0.1", "::1"}
+    ):
+        raise MpesaRequestError(
+            "MPESA_CALLBACK_URL must be a public HTTPS URL"
         )
 
 
@@ -127,6 +144,32 @@ async def _send_stk_push(
         return response.json()
 
 
+async def _query_stk_status(checkout_request_id: str) -> dict:
+    """Ask Daraja for a status when an STK callback has not arrived."""
+    _require_mpesa_config()
+    settings = get_settings()
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    password = base64.b64encode(
+        f"{settings.MPESA_SHORTCODE}{settings.MPESA_PASSKEY}{timestamp}".encode()
+    ).decode()
+    token = await _get_access_token()
+    body = {
+        "BusinessShortCode": settings.MPESA_SHORTCODE,
+        "Password": password,
+        "Timestamp": timestamp,
+        "CheckoutRequestID": checkout_request_id,
+    }
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(
+            f"{settings.MPESA_BASE_URL}/mpesa/stkpushquery/v1/query",
+            headers={"Authorization": f"Bearer {token}"},
+            json=body,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
 async def initiate_stk_push(
     db: AsyncSession,
     booking_id: UUID,
@@ -150,11 +193,20 @@ async def initiate_stk_push(
     completed = await db.scalar(
         select(Payment.id).where(
             Payment.booking_id == booking.id,
-            Payment.status == PaymentStatus.COMPLETED,
+            Payment.status.in_({PaymentStatus.PAID, PaymentStatus.COMPLETED}),
         )
     )
     if completed is not None:
         raise DuplicatePaymentError("This booking is already paid")
+
+    pending = await db.scalar(
+        select(Payment.id).where(
+            Payment.booking_id == booking.id,
+            Payment.status == PaymentStatus.PENDING,
+        )
+    )
+    if pending is not None:
+        raise DuplicatePaymentError("A payment request is already pending")
 
     amount_due = booking.total_kes
 
@@ -175,6 +227,7 @@ async def initiate_stk_push(
         amount_due_kes=amount_due,
         phone=phone,
         checkout_request_id=checkout_id,
+        merchant_request_id=result.get("MerchantRequestID"),
         status=PaymentStatus.PENDING,
     )
     db.add(payment)
@@ -190,6 +243,8 @@ _PAYMENT_AUDIT_FIELDS = [
     "amount_mismatch",
     "mpesa_receipt",
     "refund_required",
+    "result_code",
+    "result_desc",
 ]
 
 
@@ -291,33 +346,24 @@ async def handle_mpesa_callback(
     paid_value = metadata.get("Amount")
     paid = int(paid_value) if paid_value is not None else None
 
-    # Idempotency: repeated callbacks for an already-completed payment are
+    result_code = int(callback.get("ResultCode", -1))
+    # Idempotency: repeated callbacks for an already-final payment are
     # accepted without changing the booking or writing another audit entry.
-    if payment.status == PaymentStatus.COMPLETED:
+    if payment.status in {PaymentStatus.PAID, PaymentStatus.COMPLETED}:
         if receipt is None or payment.mpesa_receipt == receipt:
             return payment
         raise DuplicateReceiptError(
             "A different receipt was already recorded for this checkout"
         )
-
-    before = snapshot(payment, _PAYMENT_AUDIT_FIELDS)
-    payment.raw_callback = payload
-
-    # ResultCode 0 means the customer paid; anything else is a failure.
-    if int(callback.get("ResultCode", -1)) != 0:
-        payment.status = PaymentStatus.FAILED
-        await _record_payment_event(
-            db,
-            payment,
-            action="payment.failed",
-            before=before,
-            request_id=request_id,
-        )
-        await db.flush()
-        await db.refresh(payment)
+    if payment.status in {
+        PaymentStatus.FAILED,
+        PaymentStatus.CANCELLED,
+        PaymentStatus.TIMEOUT,
+        PaymentStatus.MISMATCHED,
+    }:
         return payment
 
-    if receipt is not None:
+    if result_code == 0 and receipt is not None:
         duplicate = await db.scalar(
             select(Payment.id).where(
                 Payment.mpesa_receipt == receipt,
@@ -328,6 +374,27 @@ async def handle_mpesa_callback(
             raise DuplicateReceiptError(
                 "This M-Pesa receipt is already used by another payment"
             )
+
+    before = snapshot(payment, _PAYMENT_AUDIT_FIELDS)
+    payment.raw_callback = payload
+    payment.merchant_request_id = (
+        callback.get("MerchantRequestID") or payment.merchant_request_id
+    )
+    payment.result_code = result_code
+    payment.result_desc = callback.get("ResultDesc")
+
+    if result_code != 0:
+        payment.status = payment_status_from_result_code(result_code)
+        await _record_payment_event(
+            db,
+            payment,
+            action=f"payment.{payment.status.value.lower()}",
+            before=before,
+            request_id=request_id,
+        )
+        await db.flush()
+        await db.refresh(payment)
+        return payment
 
     if paid is None:
         payment.amount_mismatch = True
@@ -365,7 +432,7 @@ async def handle_mpesa_callback(
         return payment
 
     payment.amount_mismatch = False
-    payment.status = PaymentStatus.COMPLETED
+    payment.status = PaymentStatus.PAID
     payment.refund_required = False
 
     booking = await db.get(Booking, payment.booking_id)
@@ -384,3 +451,105 @@ async def handle_mpesa_callback(
     await db.flush()
     await db.refresh(payment)
     return payment
+
+
+def payment_status_from_result_code(result_code: int) -> PaymentStatus:
+    if result_code == 0:
+        return PaymentStatus.PAID
+    if result_code == 1032:
+        return PaymentStatus.CANCELLED
+    if result_code == 1037:
+        return PaymentStatus.TIMEOUT
+    return PaymentStatus.FAILED
+
+
+def payment_status_message(
+    status: PaymentStatus,
+    result_code: int | None = None,
+    result_desc: str | None = None,
+) -> str:
+    if status in {PaymentStatus.PAID, PaymentStatus.COMPLETED}:
+        return "Payment received."
+    if status == PaymentStatus.PENDING:
+        return "Check your phone and enter your M-Pesa PIN."
+    if status == PaymentStatus.CANCELLED:
+        return "You cancelled the M-Pesa request."
+    if status == PaymentStatus.TIMEOUT:
+        return "We didn't get your PIN in time."
+    if result_code == 2001:
+        return "The M-Pesa PIN was incorrect. Please try again."
+    if result_code == 1:
+        return "There are insufficient M-Pesa funds for this payment."
+    if status == PaymentStatus.MISMATCHED:
+        return "The amount paid could not be verified. Please contact support."
+    return result_desc or "M-Pesa payment failed. Please try again."
+
+
+async def reconcile_stale_pending_payments(db: AsyncSession) -> int:
+    """Query pending STK requests after 60 seconds without a callback."""
+    cutoff = utc_now() - timedelta(seconds=60)
+    payments = (
+        await db.scalars(
+            select(Payment)
+            .where(
+                Payment.status == PaymentStatus.PENDING,
+                Payment.updated_at <= cutoff,
+            )
+            .order_by(Payment.updated_at)
+            .limit(25)
+            .with_for_update(skip_locked=True)
+        )
+    ).all()
+    reconciled = 0
+
+    for payment in payments:
+        try:
+            response = await _query_stk_status(payment.checkout_request_id)
+        except (httpx.HTTPError, MpesaRequestError, ValueError):
+            logger.exception(
+                "M-Pesa STK query failed",
+                extra={"payment_id": str(payment.id)},
+            )
+            payment.updated_at = utc_now()
+            continue
+
+        try:
+            result_code = int(response["ResultCode"])
+        except (KeyError, TypeError, ValueError):
+            payment.updated_at = utc_now()
+            continue
+
+        before = snapshot(payment, _PAYMENT_AUDIT_FIELDS)
+        payment.result_code = result_code
+        payment.result_desc = response.get("ResultDesc")
+        payment.status = payment_status_from_result_code(result_code)
+        if result_code == 0:
+            payment.amount_kes = payment.amount_due_kes
+            booking = await db.get(Booking, payment.booking_id)
+            if booking is not None:
+                action = await _fulfil_booking(db, payment, booking)
+                await _record_payment_event(
+                    db,
+                    payment,
+                    action=action,
+                    before=before,
+                    request_id=None,
+                )
+        else:
+            await _record_payment_event(
+                db,
+                payment,
+                action=f"payment.{payment.status.value.lower()}",
+                before=before,
+                request_id=None,
+            )
+        reconciled += 1
+
+    await db.flush()
+    return reconciled
+
+
+async def reconcile_stale_pending_payments_job() -> int:
+    async with SessionLocal() as db:
+        async with db.begin():
+            return await reconcile_stale_pending_payments(db)

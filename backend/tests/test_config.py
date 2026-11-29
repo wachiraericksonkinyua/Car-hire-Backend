@@ -56,7 +56,7 @@ def test_safe_defaults():
 
     assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 15
     assert settings.REFRESH_TOKEN_EXPIRE_DAYS == 7
-    assert settings.HOLD_MINUTES == 30
+    assert settings.HOLD_MINUTES == 10
     assert settings.TURNAROUND_BUFFER_MINUTES == 60
     assert settings.VAT_PERCENT == 16
     assert settings.LATE_FEE_GRACE_MINUTES == 120

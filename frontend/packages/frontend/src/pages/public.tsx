@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type TouchEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatInTimeZone } from 'date-fns-tz'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Eye, Mail, MapPin, Map, Phone, Building2, MessageSquare } from 'lucide-react'
+import { ArrowRight, ArrowUpDown, CarFront, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Eye, LoaderCircle, Mail, MapPin, Map, Phone, PhoneCall, Building2, MessageSquare } from 'lucide-react'
 import {
   calculatePublicQuote,
   createPublicBooking,
@@ -17,7 +17,7 @@ import {
 } from '../api/public'
 import { VehicleCard as SharedVehicleCard } from '../components/VehicleCard'
 import { Button, EmptyState, ErrorState, Skeleton } from '../components/ui'
-import { formatEat, formatKes, normalisePhone, toUtc } from '../lib'
+import { formatEat, formatKes, formatKenyanPhone, isKenyanPhone, normalisePhone, toUtc } from '../lib'
 
 const EAT = 'Africa/Nairobi'
 const categories = ['Economy', 'Compact SUV', '4x4', 'Minivan', 'Luxury']
@@ -42,7 +42,15 @@ function formatStatus(status: string) {
 }
 
 function StatusPill({ status }: { status: string }) {
-  return <span className={`cat-status cat-status--${statusClass(status)}`}><span className="cat-status__dot" />{formatStatus(status)}</span>
+  const normalised = statusClass(status)
+  const tone = ['failed', 'cancelled', 'payment_failed'].includes(normalised)
+    ? 'failed'
+    : ['completed', 'expired'].includes(normalised)
+      ? 'complete'
+      : ['pending', 'reserved'].includes(normalised)
+        ? 'pending'
+        : 'paid'
+  return <span className={`status-pill status-pill--${tone}`}>{formatStatus(status)}</span>
 }
 
 function VehicleCard({ vehicle, from, to }: { vehicle: PublicVehicle; from: string; to: string }) {
@@ -289,6 +297,80 @@ function LabelInput({ label, ...rest }: any) {
   )
 }
 
+function formatEatLong(value: string) {
+  return formatInTimeZone(value, EAT, 'EEE dd MMM yyyy, HH:mm')
+}
+
+function paymentNeedsPolling(status?: string) {
+  return !status || status.toLowerCase() === 'pending'
+}
+
+function paymentSucceeded(status?: string) {
+  return ['paid', 'completed'].includes(status?.toLowerCase() ?? '')
+}
+
+function usePublicBooking(reference: string, phone: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['public-booking', reference, phone],
+    queryFn: () => lookupPublicBooking(reference, phone),
+    enabled: Boolean(reference && phone && enabled),
+    refetchInterval: (query) => {
+      const currentBooking = query.state.data
+      const driverAssigned = Boolean(currentBooking?.driver_name || currentBooking?.trip_status === 'Assigned')
+      const completed = ['Completed', 'Cancelled', 'Expired'].includes(currentBooking?.status ?? '')
+      return driverAssigned || completed ? false : 15_000
+    },
+  })
+}
+
+function BookingTimelineView({
+  booking,
+  phone,
+  fallbackStatus,
+  totalKes,
+}: {
+  booking?: Awaited<ReturnType<typeof lookupPublicBooking>>
+  phone: string
+  fallbackStatus: string
+  totalKes: number
+}) {
+  if (!booking) return <p role="status">Refreshing booking and driver status…</p>
+  const status = booking.status
+  const paid = ['paid', 'completed'].includes(booking.payment_status?.toLowerCase() ?? '')
+    || ['Confirmed', 'CheckedOut', 'Overdue', 'Completed'].includes(status)
+  const assigned = Boolean(booking.driver_name || booking.trip_status === 'Assigned')
+  const pickedUp = ['CheckedOut', 'Overdue', 'Completed'].includes(status)
+    || ['EnRoute', 'CustomerOnboard', 'Completed'].includes(booking.trip_status ?? '')
+  const returned = status === 'Completed' || booking.trip_status === 'Completed'
+  const timeline = [
+    { title: 'Paid', done: paid },
+    { title: 'Driver assigned', done: assigned },
+    { title: 'Pickup', done: pickedUp },
+    { title: 'Return', done: returned },
+  ]
+
+  return <div className="booking-confirmation">
+    <div className="booking-confirmation__summary">
+      <div><span>Booking status</span><StatusPill status={booking.payment_status ?? fallbackStatus} /></div>
+      <div><span>Pickup</span><strong>{formatEatLong(booking.pickup_at)}</strong></div>
+      <div><span>Return</span><strong>{formatEatLong(booking.return_at)}</strong></div>
+      <div><span>Total</span><strong>{formatKes(totalKes)}</strong></div>
+      <div><span>Customer phone</span><strong>{formatKenyanPhone(phone)}</strong></div>
+    </div>
+    <ol aria-label="Booking timeline" className="booking-timeline">
+      {timeline.map((item) => <li className={item.done ? 'is-done' : ''} key={item.title}>
+        <span className="booking-timeline__marker">{item.done && <Check aria-hidden="true" size={13} />}</span>
+        <span>{item.title}</span>
+      </li>)}
+    </ol>
+    {paid && !assigned && !returned && <p className="driver-assignment-note">Payment received. We are assigning your driver, usually within 15 minutes.</p>}
+    {assigned && booking.driver_name && <div className="assigned-driver">
+      <div><span>Your driver</span><strong>{booking.driver_name}</strong><p>{booking.driver_phone || 'Phone number unavailable'}</p></div>
+      {booking.driver_phone && <a className="button button--primary" href={`tel:${booking.driver_phone}`}><PhoneCall aria-hidden="true" size={16} /> Call driver</a>}
+    </div>}
+  </div>
+}
+
 export function CheckoutPage() {
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
@@ -298,105 +380,201 @@ export function CheckoutPage() {
   const withChauffeur = searchParams.get('chauffeur') === 'true'
   const zone = (searchParams.get('zone') as 'in_town' | 'upcountry') || 'in_town'
   const extras = (searchParams.get('extras')?.split(',').filter(Boolean) ?? []) as PublicExtra[]
-  const [customer, setCustomer] = useState({ name: '', phone: '', email: '', idNumber: '', pickupLocation: '' })
+  const [customer, setCustomer] = useState({ name: '', phone: '', email: '', idType: 'national_id', idNumber: '', pickupLocation: '' })
   const [booking, setBooking] = useState<Awaited<ReturnType<typeof createPublicBooking>> | null>(null)
   const [payPhone, setPayPhone] = useState('')
-  const [payMessage, setPayMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [step, setStep] = useState(1)
+  const [paymentId, setPaymentId] = useState<string | null>(null)
+  const [paymentStartedAt, setPaymentStartedAt] = useState<number | null>(null)
+  const [clock, setClock] = useState(Date.now())
+  const [paying, setPaying] = useState(false)
 
   const quote = useQuery({
     queryKey: ['checkout-quote', vehicleId, pickup, returnAt, withChauffeur, zone, extras],
     queryFn: () => calculatePublicQuote({ vehicle_id: vehicleId, pickup_at: pickup, return_at: returnAt, with_chauffeur: withChauffeur, chauffeur_zone: withChauffeur ? zone : undefined, extras }),
     enabled: Boolean(vehicleId && pickup && returnAt),
   })
+  const vehicle = useQuery({
+    queryKey: ['checkout-vehicle', vehicleId, pickup, returnAt],
+    queryFn: () => fetchPublicVehicle(vehicleId, pickup, returnAt),
+    enabled: Boolean(vehicleId),
+  })
+  const payment = useQuery({
+    queryKey: ['public-payment', paymentId, booking?.reference, payPhone],
+    queryFn: () => pollPublicPayment(paymentId!, booking!.reference, normalisePhone(payPhone)),
+    enabled: Boolean(paymentId && booking && payPhone),
+    refetchInterval: (query) => {
+      if (!paymentStartedAt || !paymentNeedsPolling(query.state.data?.status)) return false
+      return Date.now() - paymentStartedAt < 90_000 ? 3000 : false
+    },
+  })
+  const confirmation = usePublicBooking(
+    booking?.reference ?? '',
+    normalisePhone(payPhone),
+    step === 4 && Boolean(booking && payPhone),
+  )
+
+  useEffect(() => {
+    if (!paymentStartedAt) return
+    const timer = window.setInterval(() => setClock(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [paymentStartedAt])
+
+  useEffect(() => {
+    if (paymentSucceeded(payment.data?.status)) {
+      setStep(4)
+      void queryClient.invalidateQueries({ queryKey: ['public-booking', booking?.reference] })
+    }
+  }, [booking?.reference, payment.data?.status, queryClient])
 
   if (!vehicleId || !pickup || !returnAt) return <section className="page"><EmptyState title="Start from a vehicle" description="Choose a car and dates first." /></section>
 
-  async function submit() {
+  function continueToReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     setError(null)
-    if (!customer.name.trim() || !customer.phone.trim()) {
-      setError('Name and phone are required.')
+    if (!customer.name.trim() || !customer.idNumber.trim() || !customer.pickupLocation.trim()) {
+      setError('Enter your name, ID or passport, and pickup location.')
       return
     }
-    setCreating(true)
+    if (!isKenyanPhone(customer.phone)) {
+      setError('Enter a valid Kenyan mobile number, such as 0712 345 678.')
+      return
+    }
+    if (customer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email)) {
+      setError('Enter a valid email address.')
+      return
+    }
+    setPayPhone(normalisePhone(customer.phone))
+    setStep(2)
+  }
+
+  async function pay() {
+    setError(null)
+    if (!isKenyanPhone(payPhone)) {
+      setError('Enter a valid Kenyan M-Pesa number.')
+      return
+    }
+    if (!quote.data) {
+      setError('The price summary is still loading. Please try again.')
+      return
+    }
+    setPaying(true)
     try {
-      const result = await createPublicBooking({
+      const reservation = booking ?? await createPublicBooking({
         vehicle_id: vehicleId,
         pickup_at: pickup,
         return_at: returnAt,
         customer_name: customer.name.trim(),
         customer_phone: normalisePhone(customer.phone),
-        customer_email: customer.email || null,
-        customer_id_type: customer.idNumber ? 'national_id' : null,
-        customer_id_number: customer.idNumber || null,
-        pickup_location: customer.pickupLocation || null,
+        customer_email: customer.email.trim() || null,
+        customer_id_type: customer.idType,
+        customer_id_number: customer.idNumber.trim(),
+        pickup_location: customer.pickupLocation.trim(),
         with_chauffeur: withChauffeur,
         chauffeur_zone: withChauffeur ? zone : undefined,
         extras,
       })
-      setBooking(result)
-      setPayPhone(normalisePhone(customer.phone))
-      await queryClient.invalidateQueries({ queryKey: ['public-vehicles'] })
-      await queryClient.invalidateQueries({ queryKey: ['public-vehicle'] })
+      setBooking(reservation)
+      const result = await startPublicStk(reservation.reference, normalisePhone(payPhone))
+      setPaymentId(result.payment_id)
+      setPaymentStartedAt(Date.now())
+      setClock(Date.now())
+      setStep(3)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create booking')
+      setError(err instanceof Error ? err.message : 'Payment could not be started.')
     } finally {
-      setCreating(false)
+      setPaying(false)
     }
   }
 
-  async function pay() {
-    if (!booking) return
-    setPayMessage(null)
-    try {
-      const result = await startPublicStk(booking.reference, normalisePhone(payPhone))
-      setPayMessage(`STK sent. Check your phone. Reference: ${result.checkout_request_id}`)
-    } catch (err) {
-      setPayMessage(err instanceof Error ? err.message : 'Payment could not be started')
-    }
-  }
+  const secondsRemaining = paymentStartedAt
+    ? Math.max(0, 60 - Math.floor((clock - paymentStartedAt) / 1000))
+    : 60
+  const pollingExpired = Boolean(paymentStartedAt && clock - paymentStartedAt >= 90_000)
+  const failedPayment = payment.data && !paymentNeedsPolling(payment.data.status) && !paymentSucceeded(payment.data.status)
+  const paymentError = payment.data?.message ?? (payment.isError ? 'Unable to retrieve payment status. Please check again.' : null)
 
   return (
     <section className="page checkout">
-      <div className="checkout-layout">
-        <div className="card">
-          <div className="card__head"><h2>Booking summary</h2><StatusPill status={booking?.status ?? 'Reserved'} /></div>
-          {!booking && (
-            <>
-              <LabelInput label="Full name" value={customer.name} onChange={(e: any) => setCustomer({ ...customer, name: e.target.value })} />
-              <LabelInput label="Phone" placeholder="0712 345 678" value={customer.phone} onChange={(e: any) => setCustomer({ ...customer, phone: e.target.value })} />
-              <LabelInput type="email" label="Email" value={customer.email} onChange={(e: any) => setCustomer({ ...customer, email: e.target.value })} />
-              <LabelInput label="National ID / Passport" value={customer.idNumber} onChange={(e: any) => setCustomer({ ...customer, idNumber: e.target.value })} />
-              <LabelInput label="Pickup location" value={customer.pickupLocation} onChange={(e: any) => setCustomer({ ...customer, pickupLocation: e.target.value })} />
-              {error && <p className="error" role="alert">{error}</p>}
-              <Button disabled={creating} onClick={() => void submit()}><ArrowRight aria-hidden="true" size={16} /> {creating ? 'Creating…' : 'Reserve now'}</Button>
-            </>
-          )}
-          {booking && (
-            <div className="booking-summary">
-              <h2>Reservation {booking.reference}</h2>
-              <dl className="summary-rows"><div><dt>Status</dt><dd><StatusPill status={booking.status} /></dd></div><div><dt>Hold expires</dt><dd>{formatEat(booking.hold_expires_at)}</dd></div><div><dt>Total</dt><dd>{formatKes(booking.total_kes)}</dd></div></dl>
-              <LabelInput label="M-Pesa phone" value={payPhone} onChange={(e: any) => setPayPhone(e.target.value)} />
-              <Button onClick={() => void pay()}>Pay with M-Pesa</Button>
-              {payMessage && <p className="pay-message"><Check aria-hidden="true" size={16} /> {payMessage}</p>}
-              <Link className="secondary-link" to={`/booking/${encodeURIComponent(booking.reference)}?phone=${encodeURIComponent(payPhone)}`}>View booking status</Link>
-            </div>
-          )}
+      <header className="checkout-heading"><p className="eyebrow">Secure checkout</p><h1>Complete your booking</h1></header>
+      <ol aria-label="Checkout progress" className="checkout-stepper">
+        {['Your details', 'Review & pay', 'Payment', 'Confirmation'].map((label, index) => {
+          const number = index + 1
+          return <li aria-current={step === number ? 'step' : undefined} className={step >= number ? 'is-complete' : ''} key={label}>
+            <span className="checkout-stepper__number">{step > number ? <Check aria-hidden="true" size={15} /> : number}</span><span>{label}</span>
+          </li>
+        })}
+      </ol>
+      {step === 1 && <form className="checkout-step card" onSubmit={continueToReview}>
+        <h2>Your details</h2>
+        <div className="checkout-fields">
+          <LabelInput autoComplete="name" label="Full name" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, name: event.target.value })} required value={customer.name} />
+          <LabelInput autoComplete="tel" label="Phone number" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, phone: event.target.value })} placeholder="0712 345 678" required value={customer.phone} />
+          <LabelInput autoComplete="email" label="Email" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, email: event.target.value })} type="email" value={customer.email} />
+          <label className="form-field"><span className="form-field__label">ID type</span>
+            <select className="control" onChange={(event) => setCustomer({ ...customer, idType: event.target.value })} value={customer.idType}><option value="national_id">National ID</option><option value="passport">Passport</option></select>
+          </label>
+          <LabelInput label="National ID / Passport number" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, idNumber: event.target.value })} required value={customer.idNumber} />
+          <LabelInput label="Pickup location" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, pickupLocation: event.target.value })} placeholder="Airport, hotel, or address" required value={customer.pickupLocation} />
         </div>
-        <div className="card sidebar">
-          <div className="card__head"><h2>Price summary</h2><span className="chip">{pickup} · {returnAt}</span></div>
-          {quote.isLoading && <Skeleton rows={3} />}
-          {quote.data && <div className="quote-summary">
-            <div className="summary-row"><dt>Base ({quote.data.days} days)</dt><dd>{formatKes(quote.data.base_rental_kes)}</dd></div>
-            {quote.data.chauffeur_fee_kes > 0 && <div className="summary-row"><dt>Chauffeur</dt><dd>{formatKes(quote.data.chauffeur_fee_kes)}</dd></div>}
-            {quote.data.extras.map((line) => <div className="summary-row" key={line.code}><dt>{line.label}</dt><dd>{formatKes(line.amount_kes)}</dd></div>)}
-            <div className="summary-row"><dt>VAT ({quote.data.vat_percent}%)</dt><dd>{formatKes(quote.data.vat_kes)}</dd></div>
-            <div className="summary-row"><dt>Refundable deposit</dt><dd>{formatKes(quote.data.deposit_kes)}</dd></div>
-            <div className="summary-total"><dt>Total due</dt><dd>{formatKes(quote.data.total_due_kes)}</dd></div>
-          </div>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="checkout-step__actions"><Button type="submit">Continue to review <ArrowRight aria-hidden="true" size={16} /></Button></div>
+      </form>}
+      {step === 2 && <div className="checkout-step card">
+        <h2>Review & pay</h2>
+        <div className="checkout-review">
+          {vehicle.data?.photos?.[0]
+            ? <img alt={`${vehicle.data.brand} ${vehicle.data.model}`} src={publicVehiclePhotoUrl(vehicleId, vehicle.data.photos[0].id)} />
+            : <div aria-label="Vehicle photo unavailable" className="checkout-review__placeholder" role="img"><CarFront aria-hidden="true" size={36} /></div>}
+          <div><h3>{vehicle.data ? `${vehicle.data.brand} ${vehicle.data.model}` : 'Selected vehicle'}</h3><p>{vehicle.data?.plate_number}</p></div>
         </div>
-      </div>
+        <dl className="checkout-review__dates">
+          <div><dt>Pickup</dt><dd>{formatEatLong(pickup)}</dd></div>
+          <div><dt>Return</dt><dd>{formatEatLong(returnAt)}</dd></div>
+          <div><dt>Pickup location</dt><dd>{customer.pickupLocation}</dd></div>
+        </dl>
+        {quote.isLoading && <Skeleton rows={3} />}
+        {quote.data && <dl className="quote-summary checkout-review__price">
+          <div className="summary-row"><dt>Base price ({quote.data.days} days)</dt><dd>{formatKes(quote.data.base_rental_kes)}</dd></div>
+          {quote.data.chauffeur_fee_kes > 0 && <div className="summary-row"><dt>Chauffeur</dt><dd>{formatKes(quote.data.chauffeur_fee_kes)}</dd></div>}
+          {quote.data.extras.map((line) => <div className="summary-row" key={line.code}><dt>{line.label}</dt><dd>{formatKes(line.amount_kes)}</dd></div>)}
+          <div className="summary-row"><dt>VAT ({quote.data.vat_percent}%)</dt><dd>{formatKes(quote.data.vat_kes)}</dd></div>
+          <div className="summary-row"><dt>Refundable deposit</dt><dd>{formatKes(quote.data.deposit_kes)}</dd></div>
+          <div className="summary-total"><dt>Total due</dt><dd>{formatKes(quote.data.total_due_kes)}</dd></div>
+        </dl>}
+        <LabelInput autoComplete="tel" label="M-Pesa number to charge" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPayPhone(event.target.value)} value={payPhone} />
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="checkout-step__actions">
+          <Button onClick={() => { setError(null); setStep(1) }} variant="secondary">Back</Button>
+          <Button disabled={paying || quote.isLoading || !quote.data} onClick={() => void pay()}>{paying ? 'Sending request…' : `Pay ${formatKes(quote.data?.total_due_kes ?? 0)} with M-Pesa`}</Button>
+        </div>
+      </div>}
+      {step === 3 && <div className="checkout-step card payment-state" aria-live="polite">
+        {paymentNeedsPolling(payment.data?.status) && !pollingExpired && <>
+          <LoaderCircle aria-hidden="true" className="payment-state__spinner" size={42} /><h2>Check your phone</h2>
+          <p>Enter your M-Pesa PIN to complete payment.</p>
+          <p className="payment-state__countdown">{secondsRemaining > 0 ? `Request expires in ${secondsRemaining}s` : 'Waiting for M-Pesa confirmation…'}</p>
+          {payment.isError && <p className="error" role="alert">{paymentError}</p>}
+        </>}
+        {paymentSucceeded(payment.data?.status) && <><CheckCircle2 aria-hidden="true" className="payment-state__success" size={48} /><h2>Payment received</h2><p>{payment.data?.message}</p></>}
+        {failedPayment && <>
+          <h2>{payment.data?.status === 'Cancelled' ? 'Payment cancelled' : payment.data?.status === 'Timeout' ? 'Request timed out' : 'Payment unsuccessful'}</h2><p>{paymentError}</p>
+          <div className="checkout-step__actions">
+            <Button onClick={() => { setPaymentId(null); setPaymentStartedAt(null); setStep(2) }}>Try again</Button>
+            {payment.data?.status === 'Cancelled' && <Button onClick={() => { setPaymentId(null); setPaymentStartedAt(null); setStep(2) }} variant="secondary">Change number</Button>}
+          </div>
+        </>}
+        {pollingExpired && paymentNeedsPolling(payment.data?.status) && <><h2>Still waiting for confirmation</h2><p>We haven't received a final M-Pesa response yet.</p><Button onClick={() => void payment.refetch()}>Check status again</Button></>}
+        {booking && <Link className="secondary-link" to={`/booking/${encodeURIComponent(booking.reference)}?phone=${encodeURIComponent(payPhone)}`}>View booking status</Link>}
+      </div>}
+      {step === 4 && booking && <div className="checkout-step card">
+        <CheckCircle2 aria-hidden="true" className="payment-state__success" size={44} /><h2>Booking confirmed</h2>
+        <p>Reference <strong>{booking.reference}</strong></p>
+        <p>M-Pesa receipt: <strong>{confirmation.data?.mpesa_receipt ?? payment.data?.mpesa_receipt ?? 'Confirmation pending'}</strong></p>
+        <BookingTimelineView booking={confirmation.data} phone={payPhone} fallbackStatus="Confirmed" totalKes={booking.total_kes} />
+        <Link className="secondary-link" to={`/booking/${encodeURIComponent(booking.reference)}?phone=${encodeURIComponent(payPhone)}`}>Open booking status</Link>
+      </div>}
     </section>
   )
 }
@@ -406,33 +584,32 @@ export function BookingPage() {
   const [searchParams] = useSearchParams()
   const [phone, setPhone] = useState(searchParams.get('phone') ? normalisePhone(searchParams.get('phone')!) : '')
   const [submittedPhone, setSubmittedPhone] = useState(searchParams.get('phone') ? normalisePhone(searchParams.get('phone')!) : '')
-  const [checkoutId, setCheckoutId] = useState<string | null>(null)
+  const [paymentId, setPaymentId] = useState<string | null>(null)
   const [payError, setPayError] = useState<string | null>(null)
-
-  const booking = useQuery({
-    queryKey: ['public-booking', ref, submittedPhone],
-    queryFn: () => lookupPublicBooking(ref, submittedPhone),
-    enabled: Boolean(ref && submittedPhone),
-    refetchInterval: checkoutId ? 3000 : false,
-  })
+  const booking = usePublicBooking(ref, submittedPhone, Boolean(submittedPhone))
   const payment = useQuery({
-    queryKey: ['public-payment', checkoutId, ref, submittedPhone],
-    queryFn: () => pollPublicPayment(checkoutId!, ref, submittedPhone),
-    enabled: Boolean(checkoutId && submittedPhone),
-    refetchInterval: 3000,
+    queryKey: ['public-payment', paymentId, ref, submittedPhone],
+    queryFn: () => pollPublicPayment(paymentId!, ref, submittedPhone),
+    enabled: Boolean(paymentId && submittedPhone),
+    refetchInterval: (query) => paymentNeedsPolling(query.state.data?.status) ? 3000 : false,
   })
 
   async function pay() {
     setPayError(null)
+    if (!isKenyanPhone(phone)) {
+      setPayError('Enter a valid Kenyan M-Pesa number.')
+      return
+    }
     try {
       const result = await startPublicStk(ref, normalisePhone(phone))
-      setCheckoutId(result.checkout_request_id)
+      setPaymentId(result.payment_id)
     } catch (error) {
       setPayError(error instanceof Error ? error.message : 'Payment could not be started')
     }
   }
 
-  const canPay = booking.data?.status === 'Reserved' && !checkoutId
+  const canPay = booking.data?.status === 'Reserved'
+    && (!paymentId || Boolean(payment.data && !paymentNeedsPolling(payment.data.status)))
 
   return (
     <section className="page status-page">
@@ -440,37 +617,27 @@ export function BookingPage() {
         <div className="status-icon"><Eye aria-hidden="true" size={22} /></div>
         <div><h1>Booking status</h1><p>Check how your reservation is doing.</p></div>
       </div>
-      {!ref && !submittedPhone && (
+      {!submittedPhone && (
         <div className="card lookup">
           <h2>Look up your booking</h2>
           <p>Enter the booking reference and phone number you used.</p>
-          <LabelInput label="Booking reference" value={ref} onChange={() => setSubmittedPhone('')} />
-          <LabelInput label="Phone" value={phone} onChange={(e: any) => setPhone(e.target.value)} />
-          <Button onClick={() => setSubmittedPhone(normalisePhone(phone))}><Map aria-hidden="true" size={16} /> Check booking</Button>
+          <LabelInput label="Booking reference" readOnly value={ref} />
+          <LabelInput label="Phone" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPhone(event.target.value)} value={phone} />
+          <Button disabled={!isKenyanPhone(phone)} onClick={() => setSubmittedPhone(normalisePhone(phone))}><Map aria-hidden="true" size={16} /> Check booking</Button>
         </div>
       )}
       {booking.isLoading && <Skeleton rows={3} />}
-      {booking.isError && <p className="error">{booking.error instanceof Error ? booking.error.message : 'Booking not found'}</p>}
-      {booking.data && (
-        <div className="status-grid">
-          <div className="card"><div className="label-row"><Map aria-hidden="true" size={18} /><p>Booking reference</p><h3>{booking.data.reference}</h3></div><div className="label-row"><h3>Status</h3><StatusPill status={payment.data?.booking_status ?? booking.data.status} /></div></div>
-          <div className="card"><div className="label-row"><Phone aria-hidden="true" size={18} /><p>Phone</p><h3>{submittedPhone}</h3></div><div className="label-row"><h3>Vehicle</h3><h3>{booking.data.vehicle_id.slice(0, 8)}</h3></div></div>
-          <div className="card"><div className="label-row"><CalendarDays aria-hidden="true" size={18} /><p>Pickup</p><h3>{formatEat(booking.data.pickup_at)}</h3></div><div className="label-row"><h3>Return</h3><h3>{formatEat(booking.data.return_at)}</h3></div></div>
-          <div className="card"><div className="label-row"><DollarLabel /></div><div className="label-row"><h3>Total</h3><h3>{formatKes(booking.data.total_kes)}</h3></div></div>
-        </div>
-      )}
-      {payment.data && <div className="status-card payment"><div className="label-row"><Check aria-hidden="true" size={16} /><span>Payment</span><StatusPill status={payment.data.status} /></div>{payment.data.mpesa_receipt && <div className="label-row"><span>Receipt</span><span>{payment.data.mpesa_receipt}</span></div>}</div>}
+      {booking.isError && <p className="error" role="alert">{booking.error instanceof Error ? booking.error.message : 'Booking not found'}</p>}
+      {booking.data && <div className="card booking-status-card">
+        <h2>Booking {booking.data.reference}</h2>
+        <BookingTimelineView booking={booking.data} fallbackStatus={booking.data.status} phone={submittedPhone} totalKes={booking.data.total_kes} />
+        {booking.data.mpesa_receipt && <p>M-Pesa receipt: <strong>{booking.data.mpesa_receipt}</strong></p>}
+      </div>}
       {canPay && <div className="card"><Button className="full-button" onClick={() => void pay()}><ArrowRight aria-hidden="true" size={16} /> Pay with M-Pesa</Button></div>}
       {payError && <p className="error" role="alert">{payError}</p>}
+      {payment.data && <div className="card payment-state"><h2>Payment {formatStatus(payment.data.status)}</h2><p>{payment.data.message}</p>{payment.data.mpesa_receipt && <p>Receipt: <strong>{payment.data.mpesa_receipt}</strong></p>}</div>}
     </section>
   )
-}
-
-function DollarLabel() {
-  return <span><span>Money</span><IconOnly /></span>
-}
-function IconOnly() {
-  return <svg style={{ fontSize: 18 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} width={18} height={18}><line x1="12" x2="12" y1="5" y2="19" /><line x1="3" x2="21" y1="12" y2="12" /></svg>
 }
 
 export function AboutPage() {
@@ -500,7 +667,7 @@ export function AboutPage() {
 }
 
 function openMailto() {
-  window.location.href = 'mailto:hello@autohire.ke'
+  window.location.href = 'mailto:hello@garipoa.co.ke'
 }
 
 export function ContactPage() {
@@ -524,7 +691,7 @@ export function ContactPage() {
         </div>
         <div className="card">
           <div className="card__head"><h2>Visit our desk</h2><MapPin aria-hidden="true" size={22} /></div>
-          <ul className="contact-list"><li><MapPin aria-hidden="true" size={18} />{' '}Mombasa Road, Nairobi, Kenya</li><li><Phone aria-hidden="true" size={18} />{' '}+254 700 123 456</li><li><Mail aria-hidden="true" size={18} /><span>{' '}Email: hello@autohire.ke</span></li></ul>
+          <ul className="contact-list"><li><MapPin aria-hidden="true" size={18} />{' '}Mombasa Road, Nairobi, Kenya</li><li><Phone aria-hidden="true" size={18} />{' '}+254 700 123 456</li><li><Mail aria-hidden="true" size={18} /><span>{' '}Email: hello@garipoa.co.ke</span></li></ul>
           <p className="lead">Office hours: 8:00 am – 7:00 pm, Monday to Saturday.</p>
         </div>
         <div className="card wide">

@@ -12,6 +12,7 @@ from app.models.incident import Incident, IncidentStatus
 from app.models.inspection import Inspection, InspectionKind
 from app.models.mechanic import Mechanic
 from app.models.payment import Payment, PaymentStatus
+from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import User, UserRole
 from app.models.vehicle import Vehicle, VehicleStatus
@@ -31,6 +32,7 @@ __all__ = [
     "Mechanic",
     "Payment",
     "PaymentStatus",
+    "PasswordResetToken",
     "RefreshToken",
     "TripStatus",
     "User",

@@ -19,23 +19,35 @@ from fastapi import (
     status,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.api.deps import get_current_user, get_current_user_payload
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import check_login_rate_limit, clear_login_rate_limit
-from app.core.security import create_access_token
-from app.models.user import User
-from app.schemas.auth import LoginRequest, TokenResponse, UserResponse
+from app.core.security import create_access_token, hash_password
+from app.models.user import User, UserRole
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    TokenResponse,
+    UserResponse,
+)
 from app.schemas.common import SuccessEnvelope
 from app.services.auth_service import (
     authenticate_user,
     find_refresh_token,
+    find_password_reset_token,
     issue_refresh_token,
+    issue_password_reset_token,
     revoke_refresh_token,
+    revoke_all_refresh_tokens,
 )
 from app.services.image_service import delete_image_file, read_image
 from app.utils.time import as_utc, utc_now
+from app.utils.phone import normalize_kenyan_phone
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -74,6 +86,100 @@ def _token_response(user: User, access_token: str) -> dict:
     }
 
 
+@router.post("/register", response_model=SuccessEnvelope[TokenResponse])
+async def register(
+    payload: RegisterRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    if len(payload.full_name.strip()) < 2:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Full name is required")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Password must be at least 8 characters")
+    try:
+        phone = normalize_kenyan_phone(payload.phone)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    email = str(payload.email).strip().lower()
+    existing = await db.scalar(
+        select(User).where((User.email == email) | (User.phone == phone))
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or phone already exists",
+        )
+
+    user = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        phone=phone,
+        password_hash=hash_password(payload.password),
+        role=UserRole.CUSTOMER,
+        is_active=True,
+    )
+    db.add(user)
+    await db.flush()
+    raw_refresh, _row = await issue_refresh_token(db, user)
+    await db.flush()
+    _set_refresh_cookie(response, raw_refresh)
+    access = create_access_token(str(user.id), user.role.value, user.auth_version)
+    return _token_response(user, access)
+
+
+@router.post("/forgot-password", response_model=SuccessEnvelope[dict])
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    check_login_rate_limit(
+        f"forgot:{client_ip}:{str(payload.email).lower()}",
+        max_attempts=5,
+        window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    user = await db.scalar(
+        select(User).where(User.email == str(payload.email).strip().lower())
+    )
+    if user is not None and user.is_active:
+        raw = await issue_password_reset_token(db, user)
+        logger = __import__("logging").getLogger("autohire.auth")
+        logger.info("Password reset requested for %s; token=%s", user.email, raw)
+    return {
+        "data": {
+            "message": "If an account exists for that email, a reset link has been sent."
+        }
+    }
+
+
+@router.post("/reset-password", response_model=SuccessEnvelope[dict])
+async def reset_password(
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Password must be at least 8 characters")
+    row = await find_password_reset_token(db, payload.token)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link is invalid")
+    if row.used_at is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link has already been used")
+    if as_utc(row.expires_at) <= utc_now():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link has expired")
+    user = await db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link is invalid")
+
+    user.password_hash = hash_password(payload.password)
+    user.auth_version += 1
+    row.used_at = utc_now()
+    await revoke_all_refresh_tokens(db, user.id)
+    return {"data": {"message": "Password reset successfully"}}
+
+
 @router.post("/login", response_model=SuccessEnvelope[TokenResponse])
 async def login(
     payload: LoginRequest,
@@ -83,14 +189,20 @@ async def login(
 ):
     settings = get_settings()
     client_ip = request.client.host if request.client else "unknown"
-    rate_key = f"{client_ip}:{payload.email.lower()}"
+    identifier = (payload.identifier or payload.email or "").strip()
+    if not identifier:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Email or phone is required",
+        )
+    rate_key = f"{client_ip}:{identifier.lower()}"
     check_login_rate_limit(
         rate_key,
         max_attempts=settings.LOGIN_RATE_LIMIT_ATTEMPTS,
         window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
     )
 
-    user = await authenticate_user(db, payload.email, payload.password)
+    user = await authenticate_user(db, identifier, payload.password)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

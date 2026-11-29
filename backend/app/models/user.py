@@ -29,6 +29,7 @@ class UserRole(StrEnum):
     AGENT = "agent"
     DRIVER = "driver"
     MECHANIC = "mechanic"
+    CUSTOMER = "customer"
 
 
 class User(Base):

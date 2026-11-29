@@ -63,6 +63,9 @@ class PaymentStatusResponse(BaseModel):
     booking_id: UUID
     checkout_request_id: str
     status: str
+    message: str
+    result_code: int | None = None
+    result_desc: str | None = None
     booking_status: str | None = None
     amount_due_kes: int
     amount_paid_kes: int

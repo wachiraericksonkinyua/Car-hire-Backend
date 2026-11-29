@@ -43,7 +43,7 @@ class Settings(BaseSettings):
 
     # --- Booking rules ----------------------------------------------------
     # How long a Reserved booking keeps the vehicle before it expires.
-    HOLD_MINUTES: int = Field(default=30, ge=1)
+    HOLD_MINUTES: int = Field(default=10, ge=1)
     # Cleaning/turnaround gap required between two rentals of the same car.
     TURNAROUND_BUFFER_MINUTES: int = Field(default=60, ge=0)
 
